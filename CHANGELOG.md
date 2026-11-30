@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Browser tests (Playwright) for the whole flow on NocoBase 2.2.53: process setup, page design, submission and locking, partial approval over two steps, return and resubmission in Arabic, and access by an outsider. `scripts/e2e-app.sh` prepares the app; the "Browser tests" workflow runs them on demand and saves screenshots.
 - "Approval requests" block (tabs: waiting for me, submitted by me, involving me, and all for users with `listAll`), and the request page at `/admin/mhd-approvals/requests/:id` that server notifications link to: status, actions, submitted values, line items with their status, and the timeline.
 - "Approval status" table column (one `statuses` call per table, refreshed after approval actions), and "Approve selected" / "Reject selected" actions for a record's items table: they decide the selected line items the reader may decide and say how many were skipped.
 - "Approval actions" and "Approval timeline" blocks for a record's popup: the request's status and current step, Approve / Reject / Return for changes / Withdraw (from the server's permissions, with a comment, required for reject and return), and the history of the request. Every block showing the request reloads after an action.

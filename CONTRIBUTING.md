@@ -25,6 +25,15 @@ npm run test:integration
 npm run test:mysql
 ```
 
+Browser tests (Playwright) run the whole flow against a real NocoBase 2.2.53 with the plugin installed. `scripts/e2e-app.sh` creates the app on first use, reinstalls its PostgreSQL database (default `mhd_e2e`, which must exist), copies the built plugin into it and starts it on port 13000. Run it before **every** test run: the tests expect an empty app.
+
+```bash
+scripts/e2e-app.sh ../nbapp
+npm run test:e2e
+```
+
+Set `E2E_SCREENSHOTS=1` to write the documentation screenshots to `docs/screenshots/`, and `E2E_CHROMIUM_PATH` to use an already installed Chromium. On GitHub, the "Browser tests" workflow runs them on demand, and when the browser tests change.
+
 ## Code rules
 
 - TypeScript strict mode; no `any`.

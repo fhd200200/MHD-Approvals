@@ -1,0 +1,55 @@
+export type ApprovalErrorCode =
+  | "NO_MATCHING_STEPS"
+  | "NO_REVIEWERS"
+  | "TOO_MANY_STEPS"
+  | "TOO_MANY_REVIEWERS"
+  | "TOO_MANY_ITEMS"
+  | "NO_ITEMS"
+  | "NOT_IN_REVIEW"
+  | "NOT_A_REVIEWER"
+  | "NOT_INITIATOR"
+  | "EMPTY_DECISION"
+  | "DUPLICATE_ITEM"
+  | "UNKNOWN_ITEM"
+  | "ITEM_NOT_PENDING"
+  | "ALREADY_DECIDED"
+  | "ITEM_RESOLVED_AT_STEP"
+  | "SUBMISSION_ACTIVE"
+  | "ALREADY_APPROVED"
+  | "RESUBMIT_NOT_ALLOWED";
+
+const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
+  NO_MATCHING_STEPS: 422,
+  NO_REVIEWERS: 422,
+  TOO_MANY_STEPS: 422,
+  TOO_MANY_REVIEWERS: 422,
+  TOO_MANY_ITEMS: 422,
+  NO_ITEMS: 422,
+  NOT_IN_REVIEW: 409,
+  NOT_A_REVIEWER: 403,
+  NOT_INITIATOR: 403,
+  EMPTY_DECISION: 400,
+  DUPLICATE_ITEM: 400,
+  UNKNOWN_ITEM: 400,
+  ITEM_NOT_PENDING: 409,
+  ALREADY_DECIDED: 409,
+  ITEM_RESOLVED_AT_STEP: 409,
+  SUBMISSION_ACTIVE: 409,
+  ALREADY_APPROVED: 409,
+  RESUBMIT_NOT_ALLOWED: 403,
+};
+
+/** A rule violation with a stable machine code and a message safe to show the user. */
+export class ApprovalError extends Error {
+  readonly code: ApprovalErrorCode;
+  readonly status: number;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: ApprovalErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = "ApprovalError";
+    this.code = code;
+    this.status = HTTP_STATUS[code];
+    if (details) this.details = details;
+  }
+}

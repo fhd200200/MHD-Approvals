@@ -1,0 +1,53 @@
+{
+  "name": "@mhd/plugin-approvals",
+  "version": "1.0.0-alpha.1",
+  "private": true,
+  "displayName": "MHD Approvals",
+  "displayName.ar-EG": "اعتمادات MHD",
+  "description": "Line-item and whole-record approvals for NocoBase 2.x (modern client).",
+  "license": "UNLICENSED",
+  "main": "./dist/server/index.js",
+  "types": "./dist/server/index.d.ts",
+  "files": [
+    "dist",
+    "client-v2.js",
+    "client-v2.d.ts",
+    "server.js",
+    "server.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
+  },
+  "nocobase": {
+    "supportedVersions": [
+      "2.x"
+    ],
+    "minVersion": "2.2.0"
+  },
+  "dependencies": {
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "^3.2.0",
+    "eslint": "^10.16.0",
+    "fast-check": "^4.1.0",
+    "prettier": "3.6.2",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.35.0",
+    "vitest": "^3.2.0"
+  }
+}

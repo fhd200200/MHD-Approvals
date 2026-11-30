@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import {
+  ApprovalError,
+  matchesCondition,
+  readPath,
+  resolveSteps,
+  submissionPolicy,
+  userIdsFrom,
+  type HistoryEntry,
+  type StepDefinition,
+} from "../index";
+
+const record = {
+  total: "1500",
+  code: "LPO-7",
+  manager: { id: 12, name: "M" },
+  watchers: [{ id: 3 }, { id: 4 }],
+  department: { code: "FIN", head: { id: 7 } },
+  lines: [{ qty: 1 }, { qty: 2 }],
+  empty: "",
+};
+
+describe("readPath", () => {
+  it.each([
+    ["total", "1500"],
+    ["department.code", "FIN"],
+    ["department.head.id", 7],
+    ["lines.qty", [1, 2]],
+    ["missing.path", undefined],
+  ])("%s", (path, expected) => {
+    expect(readPath(record, path)).toEqual(expected);
+  });
+});
+
+describe("matchesCondition", () => {
+  it.each([
+    [{ field: "total", operator: "gte", value: 1000 }, true],
+    [{ field: "total", operator: "gt", value: "1500" }, false],
+    [{ field: "total", operator: "lt", value: 2000 }, true],
+    [{ field: "total", operator: "lte", value: 1500 }, true],
+    [{ field: "total", operator: "eq", value: 1500 }, true],
+    [{ field: "code", operator: "ne", value: "X" }, true],
+    [{ field: "department.code", operator: "in", value: ["HR", "FIN"] }, true],
+    [{ field: "department.code", operator: "notIn", value: ["FIN"] }, false],
+    [{ field: "empty", operator: "empty" }, true],
+    [{ field: "missing", operator: "empty" }, true],
+    [{ field: "code", operator: "notEmpty" }, true],
+    [{ field: "missing", operator: "gte", value: 0 }, false],
+    [{ field: "manager", operator: "eq", value: 12 }, false],
+    [{ field: "code", operator: "gt", value: "LPO-1" }, true],
+  ] as const)("%j → %s", (condition, expected) => {
+    expect(matchesCondition(record, condition)).toBe(expected);
+  });
+});
+
+describe("userIdsFrom", () => {
+  it("accepts ids, objects and lists, and ignores junk", () => {
+    expect(userIdsFrom([1, "2", { id: 3 }, null, {}, "", { id: { x: 1 } }])).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+  });
+});
+
+describe("resolveSteps", () => {
+  const defs: StepDefinition[] = [
+    { id: "manager", title: "Manager", agreement: "all", reviewerField: "manager" },
+    {
+      id: "finance",
+      title: "Finance",
+      agreement: "any",
+      reviewerIds: [1, "2", 1],
+      reviewerField: "watchers",
+      conditions: [{ field: "total", operator: "gte", value: 1000 }],
+    },
+    {
+      id: "ceo",
+      title: "CEO",
+      agreement: "all",
+      reviewerIds: [99],
+      conditions: [{ field: "total", operator: "gte", value: 100000 }],
+    },
+  ];
+
+  it("keeps matching steps, merges and de-duplicates reviewers", () => {
+    expect(resolveSteps(defs, record)).toEqual([
+      { id: "manager", title: "Manager", agreement: "all", reviewerIds: ["12"] },
+      { id: "finance", title: "Finance", agreement: "any", reviewerIds: ["1", "2", "3", "4"] },
+    ]);
+  });
+
+  it("errors when no step applies", () => {
+    expect(() => resolveSteps([defs[2]!], record)).toThrowError(ApprovalError);
+  });
+
+  it("errors when a matching step has no reviewers (never auto-approves)", () => {
+    expect(() =>
+      resolveSteps([{ id: "x", title: "X", agreement: "all", reviewerField: "nobody" }], record),
+    ).toThrow(/no reviewers/);
+  });
+
+  it("enforces limits", () => {
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...defs[0]!, id: `s${i}` }));
+    expect(() => resolveSteps(many, record)).toThrow(/at most 20/);
+    const crowd = Array.from({ length: 101 }, (_, i) => i);
+    expect(() =>
+      resolveSteps([{ id: "x", title: "X", agreement: "all", reviewerIds: crowd }], record),
+    ).toThrow(/more than 100/);
+  });
+});
+
+describe("submissionPolicy", () => {
+  const h = (over: Partial<HistoryEntry>): HistoryEntry => ({
+    id: "r1",
+    processId: "p1",
+    initiatorId: "u",
+    status: "rejected",
+    sequence: 1,
+    ...over,
+  });
+
+  it("allows a first submission", () => {
+    expect(submissionPolicy([], "u", "p1")).toEqual({ kind: "new" });
+  });
+
+  it.each([
+    [[h({ status: "approved" })], "ALREADY_APPROVED"],
+    [[h({ status: "partially_approved" }), h({ id: "r2", sequence: 2 })], "ALREADY_APPROVED"],
+    [[h({ status: "in_review" })], "SUBMISSION_ACTIVE"],
+  ] as const)("blocks %#", (history, code) => {
+    expect(() => submissionPolicy([...history], "u", "p1")).toThrowError(
+      expect.objectContaining({ code }),
+    );
+  });
+
+  it("lets the original submitter resubmit the latest attempt via the same process", () => {
+    const history = [
+      h({ id: "r2", sequence: 2, status: "returned" }),
+      h({ id: "r1", sequence: 1 }),
+    ];
+    expect(submissionPolicy(history, "u", "p1")).toEqual({
+      kind: "resubmit",
+      previousRequestId: "r2",
+      processId: "p1",
+    });
+  });
+
+  it("refuses another user or another process", () => {
+    expect(() => submissionPolicy([h({ status: "withdrawn" })], "other", "p1")).toThrow(
+      /original submitter/,
+    );
+    expect(() => submissionPolicy([h({})], "u", "p2")).toThrow(/original process/);
+  });
+});

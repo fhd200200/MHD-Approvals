@@ -11,7 +11,7 @@ import { Direction } from "./Direction";
 import { NS } from "./locale";
 import { BulkDecision } from "./review/BulkDecision";
 import { RequestTimeline } from "./review/RequestTimeline";
-import { CHANGED_EVENT } from "./review/useRecordRequest";
+import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
 import { StatusBatcher } from "./status/batcher";
 import { StatusCell } from "./status/StatusCell";
 import { ReviewActions } from "./review/ReviewActions";
@@ -91,7 +91,8 @@ SubmitForApprovalActionModel.registerFlow({
                 collectionName={collection.name}
                 sourceKey={sourceKey}
                 onCancel={() => void view.close()}
-                onSubmitted={() => {
+                onSubmitted={(requestId) => {
+                  notifyChanged(requestId);
                   ctx.message.success(ctx.t("Submitted for approval.", { ns: NS }));
                   void view.close();
                   void block?.resource?.refresh?.();

@@ -110,8 +110,15 @@ export function BulkDecision({
               notifyChanged(detail.id);
               onDone();
             } catch (e) {
-              setError(e as ApiError);
+              const err = e as ApiError;
               setBusy(false);
+              if (err.code === "STALE_REQUEST") {
+                // Reloads the request (and this dialog) with the current version.
+                setError({ ...err, message: t("This request changed. It has been reloaded.") });
+                notifyChanged(detail.id);
+                return;
+              }
+              setError(err);
             }
           }}
         >

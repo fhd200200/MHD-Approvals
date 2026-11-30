@@ -9,6 +9,7 @@ import React from "react";
 import { ApprovalsApi, type RequestClient } from "./api";
 import { Direction } from "./Direction";
 import { NS } from "./locale";
+import { RequestsList } from "./requests/RequestsList";
 import { BulkDecision } from "./review/BulkDecision";
 import { RequestTimeline } from "./review/RequestTimeline";
 import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
@@ -51,6 +52,19 @@ export class ApprovalTimelineBlockModel extends BlockModel {
   }
 }
 ApprovalTimelineBlockModel.define({ label: tExpr("Approval timeline", { ns: NS }) });
+
+/** Block: the user's approval requests (waiting for them, submitted, reviewed, all). */
+export class ApprovalRequestsBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new ApprovalsApi(this.context.api as RequestClient);
+    return (
+      <Direction>
+        <RequestsList api={api} />
+      </Direction>
+    );
+  }
+}
+ApprovalRequestsBlockModel.define({ label: tExpr("Approval requests", { ns: NS }) });
 
 /** Record action: opens a dialog to submit the record with one of the eligible processes. */
 export class SubmitForApprovalActionModel extends ActionModel {

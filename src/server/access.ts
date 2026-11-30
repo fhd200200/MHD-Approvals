@@ -66,10 +66,42 @@ export async function viewScope(
   }
   const filter = access.params?.filter;
   if (!filter || Object.keys(filter).length === 0) return undefined;
+  const missing = missingFilterField(db, collectionName, filter);
+  if (missing) {
+    // Fail closed: a scope we cannot apply grants nothing (e.g. "own records" on a
+    // collection without Created By).
+    throw new ApprovalError(
+      "SOURCE_FORBIDDEN",
+      `Your role's data scope uses "${missing}", which "${collectionName}" does not have.`,
+    );
+  }
   return (await parseJsonTemplate(filter, {
     state: actor.ctx.state,
     userProvider: createUserProvider({ db, currentUser: actor.ctx.state.currentUser }),
   })) as Data;
+}
+
+/** The first field named in a filter that the collection does not have, if any. */
+function missingFilterField(db: Database, collectionName: string, filter: unknown): string | null {
+  if (Array.isArray(filter)) {
+    for (const entry of filter) {
+      const found = missingFilterField(db, collectionName, entry);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!filter || typeof filter !== "object") return null;
+  const collection = db.getCollection(collectionName);
+  for (const [key, value] of Object.entries(filter)) {
+    if (key.startsWith("$")) {
+      const found = missingFilterField(db, collectionName, value);
+      if (found) return found;
+      continue;
+    }
+    const name = key.split(".")[0] as string;
+    if (!collection.getField(name) && !collection.model.rawAttributes[name]) return name;
+  }
+  return null;
 }
 
 /** Throws unless the actor can view this exact record under their data scope. */
@@ -110,9 +142,22 @@ export async function visibleKeys(
     throw error;
   }
   const pk = db.getCollection(collectionName).model.primaryKeyAttribute;
-  const rows = await db.getRepository(collectionName).find({
-    fields: [pk],
-    filter: { $and: [filter ?? {}, { [pk]: { $in: keys } }] } as Filter,
-  });
-  return new Set(rows.map((row: Model) => String(row.get(pk))));
+  const visible = new Set<string>();
+  const unique = [...new Set(keys.map(String))];
+  for (let start = 0; start < unique.length; start += 500) {
+    const rows = await db.getRepository(collectionName).find({
+      fields: [pk],
+      filter: {
+        $and: [filter ?? {}, { [pk]: { $in: unique.slice(start, start + 500) } }],
+      } as Filter,
+    });
+    for (const row of rows as Model[]) visible.add(String(row.get(pk)));
+  }
+  return visible;
+}
+
+/** Whether the actor may read one field of a collection. */
+export function canReadField(actor: Actor, collectionName: string, field: string): boolean {
+  const fields = readableFields(actor, collectionName);
+  return fields === "all" || (fields !== null && fields.has(field));
 }

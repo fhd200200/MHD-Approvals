@@ -28,7 +28,8 @@ export interface World {
     | "admin2"
     | "auditor"
     | "carol"
-    | "limited",
+    | "limited"
+    | "scoped",
     Model
   >;
   as: (user: keyof World["users"], role?: string) => Promise<Agent>;
@@ -138,6 +139,15 @@ export async function createWorld(): Promise<World> {
       snippets: ["pm.mhd-approvals.listAll"],
     },
   });
+  // Has listAll, but may only view the records they created.
+  await roles.create({
+    values: {
+      name: "scopedAuditor",
+      title: "Scoped auditor",
+      strategy: { actions: ["view:own", "create"] },
+      snippets: ["pm.mhd-approvals.listAll"],
+    },
+  });
   const rootAgent = await app.agent().login(1, "root");
   for (const values of [
     {
@@ -171,6 +181,7 @@ export async function createWorld(): Promise<World> {
     auditor: await make("auditor", ["auditor"]),
     carol: await make("carol", ["own"]),
     limited: await make("limited", ["limited"]),
+    scoped: await make("scoped", ["scopedAuditor"]),
   };
   const defaultRole: Partial<Record<keyof typeof users, string>> = {
     root: "root",
@@ -179,6 +190,7 @@ export async function createWorld(): Promise<World> {
     auditor: "auditor",
     carol: "own",
     limited: "limited",
+    scoped: "scopedAuditor",
   };
   const as = async (user: keyof typeof users, role?: string) =>
     app.agent().login(users[user], role ?? defaultRole[user] ?? "staff");

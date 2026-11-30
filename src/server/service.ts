@@ -1,6 +1,7 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
-import { Op } from "@nocobase/database";
+import { Op, Transaction as SequelizeTransaction } from "@nocobase/database";
 import {
+  canReadField,
   hasCapability,
   readableFields,
   requireCapability,
@@ -70,8 +71,16 @@ export class ApprovalService {
     this.store = new ApprovalStore(db);
   }
 
+  /**
+   * READ COMMITTED on every dialect: each statement sees the latest committed data.
+   * Under MySQL's default REPEATABLE READ, a read after waiting for a row lock could
+   * still return the transaction's older snapshot.
+   */
   private transaction<T>(fn: (t: Transaction) => Promise<T>): Promise<T> {
-    return this.db.sequelize.transaction(fn);
+    return this.db.sequelize.transaction(
+      { isolationLevel: SequelizeTransaction.ISOLATION_LEVELS.READ_COMMITTED },
+      fn,
+    );
   }
 
   // ---------------------------------------------------------------- processes
@@ -329,6 +338,7 @@ export class ApprovalService {
           sourceKey,
           itemsCollection,
           title,
+          titleField: process.titleField,
           initiatorId: actor.userId,
           status: "in_review",
           currentStep: 0,
@@ -566,7 +576,7 @@ export class ApprovalService {
       sourceCollection,
       sourceKey,
       itemsCollection: request.get("itemsCollection"),
-      title: request.get("title"),
+      title: this.displayTitle(actor, request),
       status: state.status,
       version: request.get("version"),
       currentStep: state.currentStep,
@@ -646,6 +656,16 @@ export class ApprovalService {
     return { record, items };
   }
 
+  /** The frozen title, or "#<key>" when the reader may not see the field it came from. */
+  private displayTitle(actor: Actor, request: Model): string {
+    const titleField = request.get("titleField") as string | null;
+    const collection = request.get("sourceCollection") as string;
+    if (titleField && canReadField(actor, collection, titleField)) {
+      return request.get("title") as string;
+    }
+    return `#${request.get("sourceKey") as string}`;
+  }
+
   /** What the actor may do next — the client renders buttons from this, never its own rules. */
   private async permissions(actor: Actor, request: Model, state: EngineState) {
     const isInitiator = request.get("initiatorId") === actor.userId;
@@ -700,29 +720,47 @@ export class ApprovalService {
     if (input.status) filter.push({ status: { $in: input.status } });
     if (input.processId) filter.push({ processId: input.processId });
 
-    const [rows, count] = await this.db.getRepository("mhdApprovalRequests").findAndCount({
+    // Every candidate's source must be visible to the reader (permissions and data
+    // scope), and the count and pagination apply after that filter.
+    const candidates = await this.db.getRepository("mhdApprovalRequests").find({
       filter: { $and: filter },
-      fields: [
-        "id",
-        "processId",
-        "processTitle",
-        "mode",
-        "sourceCollection",
-        "sourceKey",
-        "title",
-        "status",
-        "currentStep",
-        "steps",
-        "initiatorId",
-        "version",
-        "createdAt",
-        "updatedAt",
-        "completedAt",
-      ],
+      fields: ["id", "sourceCollection", "sourceKey"],
       sort: ["-id"],
-      limit: input.pageSize,
-      offset: (input.page - 1) * input.pageSize,
     });
+    const byCollection = new Map<string, Array<{ id: number; key: string }>>();
+    const seen = new Set<number>();
+    for (const c of candidates) {
+      const id = Number(c.get("id"));
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const name = c.get("sourceCollection") as string;
+      const list = byCollection.get(name) ?? [];
+      list.push({ id, key: c.get("sourceKey") as string });
+      byCollection.set(name, list);
+    }
+    const visibleIds = new Set<number>();
+    for (const [name, entries] of byCollection) {
+      if (!this.db.getCollection(name)) continue;
+      const keys = await visibleKeys(
+        actor,
+        this.db,
+        name,
+        entries.map((e) => e.key),
+      );
+      for (const e of entries) if (keys.has(e.key)) visibleIds.add(e.id);
+    }
+    const ordered = [...seen].filter((id) => visibleIds.has(id));
+    const count = ordered.length;
+    const pageIds = ordered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
+    const fetched = pageIds.length
+      ? await this.store
+          .model("mhdApprovalRequests")
+          .findAll({ where: { id: { [Op.in]: pageIds } } })
+      : [];
+    const position = new Map(pageIds.map((id, index) => [id, index]));
+    const rows = fetched.sort(
+      (a, b) => (position.get(Number(a.get("id"))) ?? 0) - (position.get(Number(b.get("id"))) ?? 0),
+    );
     const names = await this.store.userNames(rows.map((r) => r.get("initiatorId") as string));
     return {
       rows: rows.map((r) => {
@@ -735,7 +773,7 @@ export class ApprovalService {
           mode: r.get("mode"),
           sourceCollection: r.get("sourceCollection"),
           sourceKey: r.get("sourceKey"),
-          title: r.get("title"),
+          title: this.displayTitle(actor, r),
           status: r.get("status"),
           currentStepTitle:
             r.get("status") === "in_review" ? (steps[current]?.title ?? null) : null,

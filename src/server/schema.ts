@@ -43,6 +43,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "sourceKey", type: "string", allowNull: false },
       { name: "itemsCollection", type: "string" },
       { name: "title", type: "string", allowNull: false },
+      // The source field the title was copied from: readers without access to it see "#<key>".
+      { name: "titleField", type: "string" },
       { name: "initiatorId", type: "string", allowNull: false },
       { name: "status", type: "string", allowNull: false },
       { name: "currentStep", type: "integer", allowNull: false, defaultValue: 0 },

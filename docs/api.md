@@ -40,6 +40,8 @@ Rules:
 - `version` must equal the request's current version. Any change increments it, so a double click or an outdated screen gets `STALE_REQUEST` (409).
 - `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canResubmit }`. Clients show actions from this and never re-implement the rules.
 - `get` returns `snapshot: { record, items: [{ key, values }] }` — the values captured at submission, limited to the fields and items the reader may view now.
+- `list` returns only requests whose source record the reader can view now; `meta.count` counts only those.
+- `title` is `#<sourceKey>` when the reader may not view the process's title field.
 - A user who is not a participant (and has no `listAll`) gets `NOT_FOUND` (404), so the request's existence is not revealed.
 
 ## Administration actions

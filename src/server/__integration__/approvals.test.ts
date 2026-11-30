@@ -468,6 +468,104 @@ describe("lock enforcement details", () => {
 });
 
 describe("submission rules and security", () => {
+  it("submits the values committed by an edit it had to wait for", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-wait",
+      total: 10,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const db = w.app.db;
+    const edit = await db.sequelize.transaction();
+    await db
+      .getRepository("orders")
+      .update({ filterByTk: order.id, values: { total: 5000 }, transaction: edit });
+    await db
+      .getRepository("orderLines")
+      .create({ values: { name: "B", qty: 1, orderId: order.id }, transaction: edit });
+    // The submission blocks on the row lock held by the edit, then must see its result.
+    const pending = call(alice, "submit", { processId: lineProcessId, sourceKey: order.id });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await edit.commit();
+    const submitted = await pending;
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    const view = (
+      await call(await w.as("manager"), "get", { requestId: (submitted.data as { id: number }).id })
+    ).data as { steps: unknown[]; items: unknown[] };
+    expect(view.steps).toHaveLength(2); // total 5000 activates the finance step
+    expect(view.items).toHaveLength(2);
+  });
+
+  it("hides the title when the reader cannot see its source field", async () => {
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "By total",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "total",
+        steps: [{ id: "s1", title: "Manager", agreement: "all", reviewerField: "manager" }],
+        lockAfterApproval: false,
+      },
+    });
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-title",
+      total: 4321,
+      managerId: w.users.manager.get("id") as number,
+    });
+    const { data } = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: order.id,
+    });
+    const requestId = (data as { id: number }).id;
+    expect(((await call(alice, "get", { requestId })).data as { title: string }).title).toBe(
+      "4321",
+    );
+    const limited = await w.as("limited");
+    expect(((await call(limited, "get", { requestId })).data as { title: string }).title).toBe(
+      `#${order.id}`,
+    );
+    const rows = (await call(limited, "list", { view: "all", pageSize: 100 })).data as Array<{
+      id: number;
+      title: string;
+    }>;
+    expect(rows.find((r) => r.id === requestId)?.title).toBe(`#${order.id}`);
+  });
+
+  it("applies source visibility to lists and counts, even with listAll", async () => {
+    const scoped = await w.as("scoped");
+    const empty = await call(scoped, "list", { view: "all", pageSize: 100 });
+    expect(empty.status, JSON.stringify(empty.error)).toBe(200);
+    expect(empty.data).toEqual([]);
+    expect(empty.meta?.count).toBe(0);
+
+    const own = (
+      await scoped.resource("orders").create({ values: { code: "PO-scoped", total: 1 } })
+    ).body.data as { id: number };
+    // Submitted by root on the scoped user's own record.
+    const recordProcess = await call(await w.as("root"), "saveProcess", {
+      values: {
+        title: "Open sign-off",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [{ id: "s1", title: "Root", agreement: "all", reviewerIds: ["1"] }],
+      },
+    });
+    const sub = await call(await w.as("root"), "submit", {
+      processId: (recordProcess.data as { id: number }).id,
+      sourceKey: own.id,
+    });
+    expect(sub.status, JSON.stringify(sub.error)).toBe(200);
+    const one = await call(scoped, "list", { view: "all", pageSize: 100 });
+    expect((one.data as Array<{ id: number }>).map((r) => r.id)).toEqual([
+      (sub.data as { id: number }).id,
+    ]);
+    expect(one.meta?.count).toBe(1);
+  });
+
   it("filters the audit snapshot by the reader's field permissions and item access", async () => {
     const alice = await w.as("alice");
     const order = await createOrder(alice, {

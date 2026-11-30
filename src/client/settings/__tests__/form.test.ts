@@ -104,6 +104,16 @@ describe("process form conversion", () => {
     });
   });
 
+  it("keeps fixed reviewers together with a reviewer field", () => {
+    const saved = structuredClone(row);
+    saved.steps[0] = { ...saved.steps[0]!, reviewerIds: ["5"], reviewerField: "manager" };
+    const form = toFormValues(saved);
+    expect(form.steps[0]!.reviewerSource).toBe("both");
+    const step = toProcessInput(form, fields).steps[0]!;
+    expect(step.reviewerIds).toEqual(["5"]);
+    expect(step.reviewerField).toBe("manager");
+  });
+
   it("keeps commas inside list values", () => {
     const saved = structuredClone(row);
     saved.steps[1]!.conditions = [

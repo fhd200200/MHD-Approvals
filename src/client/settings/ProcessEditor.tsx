@@ -134,9 +134,10 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           <Descriptions.Item key={s.id} label={`${i + 1}. ${s.title}`}>
             {s.agreement === "all" ? t("All reviewers must approve") : t("One approval is enough")}
             {" — "}
-            {s.reviewerSource === "field"
-              ? s.reviewerField
-              : s.reviewerIds.map(userName).join("، ")}
+            {[
+              ...(s.reviewerSource !== "field" ? s.reviewerIds.map(userName) : []),
+              ...(s.reviewerSource !== "users" && s.reviewerField ? [s.reviewerField] : []),
+            ].join("، ")}
             {s.conditions.length > 0 ? ` — ${s.conditions.length} ${t("Conditions")}` : ""}
           </Descriptions.Item>
         ))}
@@ -400,14 +401,16 @@ function StepCard({
           options={[
             { value: "users", label: t("Specific users") },
             { value: "field", label: t("A user field on the record") },
+            { value: "both", label: t("Both") },
           ]}
         />
       </Form.Item>
-      {source === "field" ? (
+      {source !== "users" && (
         <Form.Item name={[name, "reviewerField"]} label={t("Reviewer field")} rules={required}>
           <Select options={reviewerFields} />
         </Form.Item>
-      ) : (
+      )}
+      {source !== "field" && (
         <Form.Item
           name={[name, "reviewerIds"]}
           label={t("Users")}
@@ -490,7 +493,11 @@ function ConditionRow({
         />
       </Form.Item>
       {operator && LIST_VALUE.includes(operator) ? (
-        <Form.Item name={[name, "values"]} noStyle>
+        <Form.Item
+          name={[name, "values"]}
+          style={{ marginBottom: 0 }}
+          rules={[{ required: true, type: "array", min: 1, message: t("Enter a value.") }]}
+        >
           <Select
             mode="tags"
             open={false}
@@ -500,7 +507,11 @@ function ConditionRow({
         </Form.Item>
       ) : (
         !(operator && NO_VALUE.includes(operator)) && (
-          <Form.Item name={[name, "value"]} noStyle>
+          <Form.Item
+            name={[name, "value"]}
+            style={{ marginBottom: 0 }}
+            rules={[{ required: true, whitespace: true, message: t("Enter a value.") }]}
+          >
             <Input style={{ width: 200 }} placeholder={t("Value")} />
           </Form.Item>
         )

@@ -89,6 +89,8 @@ export const AR: Record<string, string> = {
   "Anyone who can view the record": "كل من يستطيع رؤية السجل",
   Always: "دائمًا",
   "Approval request": "طلب اعتماد",
+  Both: "الاثنان معًا",
+  "Enter a value.": "أدخل قيمة.",
 };
 
 /** Registers the texts with the application's i18next instance. */

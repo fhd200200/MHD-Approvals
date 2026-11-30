@@ -35,6 +35,11 @@ describe("submitChoices", () => {
     expect(c.blocked).toBe("This record is already in review.");
   });
 
+  it("prefers a reason about the record itself", () => {
+    const c = submitChoices(e(p(1, false, "SUBMISSION_ACTIVE"), p(2, false, "NOT_ELIGIBLE")));
+    expect(c.blocked).toBe("This record is already in review.");
+  });
+
   it("gives a general reason when they differ", () => {
     const c = submitChoices(e(p(1, false, "NOT_ELIGIBLE"), p(2, false, "RESUBMIT_NOT_ALLOWED")));
     expect(c.blocked).toBe("None of the approval processes can be used for this record.");

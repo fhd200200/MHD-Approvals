@@ -28,6 +28,9 @@ export function reasonText(code: string | null): string {
   }
 }
 
+/** Reasons about the record itself rather than one process, most important first. */
+const RECORD_REASONS = ["ALREADY_APPROVED", "SUBMISSION_ACTIVE"];
+
 export interface SubmitChoices {
   /** Processes the user can submit with. */
   available: Array<{ id: number; title: string }>;
@@ -51,12 +54,13 @@ export function submitChoices(e: Eligibility): SubmitChoices {
   if (available.length === 0) {
     if (e.processes.length === 0) blocked = "No approval process is set up for these records.";
     else {
-      // The same reason for every process (e.g. already in review) is shown once.
+      // The record's own state (in review, approved) applies to every process.
+      const codes = e.processes.map((p) => p.reason);
+      const recordReason = RECORD_REASONS.find((code) => codes.includes(code));
       const reasons = [...new Set(unavailable.map((p) => p.reason))];
-      blocked =
-        reasons.length === 1 && reasons[0]
-          ? reasons[0]
-          : "None of the approval processes can be used for this record.";
+      if (recordReason) blocked = reasonText(recordReason);
+      else if (reasons.length === 1 && reasons[0]) blocked = reasons[0];
+      else blocked = "None of the approval processes can be used for this record.";
     }
   }
   return {

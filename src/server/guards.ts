@@ -1,4 +1,5 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
+import { Op } from "@nocobase/database";
 import { ApprovalError } from "./engine";
 import { isSourceCollection } from "./metadata";
 import type { ApprovalStore } from "./store";
@@ -7,10 +8,18 @@ type Data = Record<string, unknown>;
 
 interface WriteOptions {
   transaction?: Transaction;
-  model?: { name: string; findAll: (o: Data) => Promise<Model[]> };
+  model?: {
+    name: string;
+    findAll: (o: Data) => Promise<Model[]>;
+    primaryKeyAttribute?: string;
+    uniqueKeys?: Record<string, { fields: string[] }>;
+  };
   where?: Data;
   attributes?: Data;
   updateOnDuplicate?: string[];
+  /** Upsert only: the instance Sequelize built from the values. */
+  instance?: Model;
+  conflictFields?: string[];
 }
 
 /** A foreign-key column on a collection and the parent collection it points to. */
@@ -61,6 +70,7 @@ export class LockGuards {
         (instances: Model[], options: WriteOptions) => this.checkMany(instances, options),
       ],
       ["beforeBulkUpdate", (options: WriteOptions) => this.checkBulk(options)],
+      ["beforeUpsert", (values: Data, options: WriteOptions) => this.checkUpsert(values, options)],
       ["beforeBulkDestroy", (options: WriteOptions) => this.checkBulk(options)],
     ] as Array<[string, Listener]>;
   }
@@ -129,6 +139,41 @@ export class LockGuards {
       for (const row of rows) row.set(options.attributes);
       await this.check(name, rows, options.transaction);
     }
+  }
+
+  /**
+   * `Model.upsert` runs neither the save nor the bulk hooks. It may overwrite the row
+   * matching the primary key or any unique key present in the values, so those rows are
+   * read (with row locks) and checked, together with the parent the values point to.
+   */
+  private async checkUpsert(values: Data, options: WriteOptions): Promise<void> {
+    const model = options.model;
+    const name = model?.name;
+    if (!name || !model || !this.watched(name)) return;
+    await this.requireTransaction(name, options.transaction);
+
+    const keySets: string[][] = [];
+    const pk = model.primaryKeyAttribute ?? this.db.getCollection(name).model.primaryKeyAttribute;
+    keySets.push([pk]);
+    if (options.conflictFields?.length) keySets.push(options.conflictFields);
+    for (const unique of Object.values(model.uniqueKeys ?? {})) {
+      if (unique.fields.length > 0) keySets.push(unique.fields);
+    }
+    const or = keySets
+      .filter((fields) => fields.every((f) => values[f] !== undefined && values[f] !== null))
+      .map((fields) => Object.fromEntries(fields.map((f) => [f, values[f]])));
+
+    const existing =
+      or.length === 0
+        ? []
+        : await model.findAll({
+            where: { [Op.or]: or },
+            ...(options.transaction
+              ? { transaction: options.transaction, lock: options.transaction.LOCK.UPDATE }
+              : {}),
+          });
+    const instances = options.instance ? [...existing, options.instance] : existing;
+    await this.check(name, instances, options.transaction);
   }
 
   /**

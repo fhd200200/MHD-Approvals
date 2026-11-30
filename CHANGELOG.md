@@ -10,6 +10,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Server plugin for NocoBase 2.x: internal collections, the `mhdApprovals` resource (submit, decide, return, withdraw, get, list, eligibility, statuses, and process administration), strict input validation, and `configure` / `listAll` ACL snippets.
 - Record locking: records and their items cannot be edited, deleted, re-parented or extended through NocoBase while in review, and after approval when the process keeps the lock.
 - Lists apply the reader's source permissions and data scope before counting and paginating; titles are masked when the title field is not readable.
+- Guards check `Model.upsert` (the existing row it would overwrite and the parent it points to, and it requires a transaction on process-bound collections).
 - Guards check existing rows targeted by `bulkCreate` with `updateOnDuplicate`; step conditions cannot go through to-many associations.
 - Submissions recheck record visibility after acquiring the row lock, and hold a shared lock on their process so it cannot be deleted mid-submission.
 - The plugin's transactions use READ COMMITTED on every dialect, so a submission that waited for a row lock reads the committed values.

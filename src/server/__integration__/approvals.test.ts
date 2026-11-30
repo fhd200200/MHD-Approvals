@@ -429,6 +429,69 @@ describe("lock enforcement details", () => {
     expect(Number(fresh?.get("total"))).toBe(1);
   });
 
+  it("checks rows and parents that an upsert would change", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-model-upsert",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const submitted = await call(alice, "submit", {
+      processId: lineProcessId,
+      sourceKey: order.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    const inTransaction = (fn: (t: unknown) => Promise<unknown>) =>
+      w.app.db.sequelize.transaction((transaction) => fn(transaction));
+
+    // Overwriting the locked record.
+    await expect(
+      inTransaction((transaction) =>
+        w.app.db
+          .getModel("orders")
+          .upsert({ id: order.id, code: "PO-model-upsert", total: 999 }, { transaction } as never),
+      ),
+    ).rejects.toThrow(/locked by approval request/);
+    // Overwriting a locked item.
+    const lineId = order.lines[0]!.id;
+    await expect(
+      inTransaction((transaction) =>
+        w.app.db
+          .getModel("orderLines")
+          .upsert({ id: lineId, name: "B", qty: 5, orderId: order.id }, { transaction } as never),
+      ),
+    ).rejects.toThrow(/locked by approval request/);
+    // Inserting a new item into the locked order.
+    await expect(
+      inTransaction((transaction) =>
+        w.app.db
+          .getModel("orderLines")
+          .upsert({ name: "C", qty: 1, orderId: order.id }, { transaction } as never),
+      ),
+    ).rejects.toThrow(/locked by approval request/);
+    // Without a transaction the guard cannot hold the row lock.
+    await expect(
+      w.app.db.getModel("orders").upsert({ id: order.id, code: "x", total: 5 }),
+    ).rejects.toThrow(/must run in a database transaction/);
+
+    const fresh = await w.app.db.getModel("orders").findOne({ where: { id: order.id } });
+    expect(Number(fresh?.get("total"))).toBe(1);
+    const line = await w.app.db.getModel("orderLines").findOne({ where: { id: lineId } });
+    expect(line?.get("qty")).toBe(1);
+    expect(await w.app.db.getModel("orderLines").count({ where: { orderId: order.id } })).toBe(1);
+
+    // An unrelated, unlocked order can still be upserted.
+    const free = await createOrder(alice, { code: "PO-free", total: 1 });
+    await inTransaction((transaction) =>
+      w.app.db
+        .getModel("orders")
+        .upsert({ id: free.id, code: "PO-free", total: 2 }, { transaction } as never),
+    );
+    const updated = await w.app.db.getModel("orders").findOne({ where: { id: free.id } });
+    expect(Number(updated?.get("total"))).toBe(2);
+  });
+
   it("enforces locks without relying on any cached process list", async () => {
     const collections = w.app.db.getRepository("collections");
     await collections.create({

@@ -175,6 +175,22 @@ export class Outbox {
     return count === 1;
   }
 
+  private async renewLease(id: number, attempts: number): Promise<void> {
+    try {
+      await this.db
+        .getModel(MODEL)
+        .update(
+          { availableAt: new Date(Date.now() + this.options.leaseMs) },
+          { where: { id, attempts, status: "pending" }, hooks: false },
+        );
+    } catch (error) {
+      this.logger.warn("approval outbox lease renewal failed", {
+        outboxId: id,
+        error: String(error),
+      });
+    }
+  }
+
   private async deliver(row: Model): Promise<void> {
     const entry = {
       id: Number(row.get("id")),
@@ -189,6 +205,18 @@ export class Outbox {
     if (!handler) {
       result = { status: "failed", reason: `No handler for "${entry.kind}" deliveries.` };
     } else {
+      // Keep the lease while the handler runs, so no other node claims the row meanwhile.
+      // At most one renewal in flight; it must finish before the result is written, or it
+      // could overwrite the retry time with a new lease.
+      let renewing: Promise<void> | null = null;
+      const renew = setInterval(
+        () => {
+          renewing ??= this.renewLease(entry.id, attempts).finally(() => {
+            renewing = null;
+          });
+        },
+        Math.max(Math.floor(this.options.leaseMs / 3), 10),
+      );
       try {
         result = await handler(entry);
       } catch (error) {
@@ -196,6 +224,9 @@ export class Outbox {
           status: "retry",
           reason: error instanceof Error ? error.message : String(error),
         };
+      } finally {
+        clearInterval(renew);
+        await renewing;
       }
     }
 

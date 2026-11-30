@@ -6,7 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- Transactional outbox for side effects: rows are written with the approval change and delivered after commit by any node, with leases, exponential-backoff retries and a periodic sweep.
+- Transactional outbox for side effects: rows are written with the approval change and delivered after commit by any node, with leases (renewed while a delivery runs), exponential-backoff retries and a periodic sweep.
 - Notifications through Notification manager (process `notificationChannel`): reviewers when a step starts, the initiator on completion and return, reviewers on withdrawal. Messages carry no record values; English or Arabic by the app's default language. The channel is validated when the process is saved, and `metadata` lists the channels.
 - Workflow integration: an "Approval event" trigger (filter by process and event) and a "Submit for approval" node (it applies the process's initiator rules to the named initiator). Executions are deduplicated by event key.
 - Project skeleton: TypeScript strict, ESLint, Prettier, Vitest, CI.

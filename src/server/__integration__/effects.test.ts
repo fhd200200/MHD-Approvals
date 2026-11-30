@@ -1,5 +1,6 @@
 import type { Model } from "@nocobase/database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Outbox } from "../outbox";
 import type MhdApprovalsServer from "../plugin";
 import { INSTRUCTION_TYPE, TRIGGER_TYPE } from "../workflow";
 import { call, createOrder, createWorld, idOf, type World } from "./helpers";
@@ -233,6 +234,88 @@ describe("notifications", () => {
     await row!.reload();
     expect(row!.get("status")).toBe("done");
     expect(row!.get("attempts")).toBe(2);
+  });
+
+  it("keeps the lease while a slow delivery runs, so another node does not deliver it too", async () => {
+    // The plugin's own outbox must not take this row.
+    await plugin.outbox.stop();
+    try {
+      const calls: number[] = [];
+      const logger = { warn: () => {}, error: () => {} };
+      const slow = async (entry: { id: number }) => {
+        calls.push(entry.id);
+        await new Promise((r) => setTimeout(r, 1_000));
+        return { status: "done" as const };
+      };
+      const nodeA = new Outbox(w.app.db, logger, { leaseMs: 300 });
+      const nodeB = new Outbox(w.app.db, logger, { leaseMs: 300 });
+      nodeA.handle("notify", slow);
+      nodeB.handle("notify", slow);
+      const row = await w.app.db.getModel("mhdApprovalOutbox").create({
+        requestId: 0,
+        kind: "notify",
+        event: "test",
+        payload: {},
+        status: "pending",
+        attempts: 0,
+        availableAt: new Date(Date.now() - 1000),
+      });
+      const first = nodeA.flush();
+      // Node B looks several times while node A is still delivering, past the lease.
+      for (let i = 0; i < 4; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        await nodeB.flush();
+      }
+      await first;
+      expect(calls).toEqual([row.get("id")]);
+      await row.reload();
+      expect(row.get("status")).toBe("done");
+    } finally {
+      plugin.outbox.start();
+    }
+  });
+
+  it("keeps the retry time when a lease renewal is still running as the delivery fails", async () => {
+    await plugin.outbox.stop();
+    try {
+      const logger = { warn: () => {}, error: () => {} };
+      const node = new Outbox(w.app.db, logger, { leaseMs: 60_000, retryBaseMs: 1_000 });
+      // Hold the renewal's UPDATE until the handler has returned "retry".
+      let releaseRenewal!: () => void;
+      const renewalHeld = new Promise<void>((resolve) => (releaseRenewal = resolve));
+      const original = (node as unknown as { renewLease: (id: number, a: number) => Promise<void> })
+        .renewLease;
+      (node as unknown as { renewLease: unknown }).renewLease = async (id: number, a: number) => {
+        await renewalHeld;
+        return original.call(node, id, a);
+      };
+      (node as unknown as { options: { leaseMs: number } }).options.leaseMs = 60;
+      node.handle("notify", async () => {
+        await new Promise((r) => setTimeout(r, 100));
+        setTimeout(releaseRenewal, 50);
+        return { status: "retry" as const, reason: "try later" };
+      });
+      const row = await w.app.db.getModel("mhdApprovalOutbox").create({
+        requestId: 0,
+        kind: "notify",
+        event: "test",
+        payload: {},
+        status: "pending",
+        attempts: 0,
+        availableAt: new Date(Date.now() - 1000),
+      });
+      const started = Date.now();
+      await node.flush();
+      // Give a late renewal time to land before reading the row.
+      await new Promise((r) => setTimeout(r, 300));
+      await row.reload();
+      expect(row.get("status")).toBe("pending");
+      // Due after the retry backoff (1 s), not after a renewed 60 ms lease.
+      const due = (row.get("availableAt") as Date).getTime() - started;
+      expect(due).toBeGreaterThanOrEqual(1_000);
+    } finally {
+      plugin.outbox.start();
+    }
   });
 
   it("delivers each row once when two passes race", async () => {

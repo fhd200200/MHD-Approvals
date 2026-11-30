@@ -28,7 +28,8 @@ export type ApprovalErrorCode =
   | "PROCESS_IN_USE"
   | "STALE_REQUEST"
   | "RECORD_LOCKED"
-  | "COMMENT_REQUIRED";
+  | "COMMENT_REQUIRED"
+  | "TRANSACTION_REQUIRED";
 
 const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
   NO_MATCHING_STEPS: 422,
@@ -60,6 +61,7 @@ const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
   STALE_REQUEST: 409,
   RECORD_LOCKED: 423,
   COMMENT_REQUIRED: 400,
+  TRANSACTION_REQUIRED: 409,
 };
 
 /** A rule violation with a stable machine code and a message safe to show the user. */

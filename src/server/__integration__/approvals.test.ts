@@ -353,7 +353,129 @@ describe("record locking", () => {
   });
 });
 
+describe("lock enforcement details", () => {
+  it("rejects non-transactional writes to collections used by a process", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, { code: "PO-notx", total: 1 });
+    await expect(
+      w.app.db.getModel("orders").update({ total: 9 }, { where: { id: order.id } }),
+    ).rejects.toThrow(/must run in a database transaction/);
+    // NocoBase repository writes run in a transaction and are unaffected.
+    await w.app.db.getRepository("orders").update({ filterByTk: order.id, values: { total: 9 } });
+  });
+
+  it("enforces locks without relying on any cached process list", async () => {
+    const collections = w.app.db.getRepository("collections");
+    await collections.create({
+      values: {
+        name: "tickets",
+        fields: [{ name: "subject", type: "string", interface: "input" }],
+      },
+      context: {},
+    });
+    await collections.create({
+      values: {
+        name: "ticketItems",
+        fields: [{ name: "label", type: "string", interface: "input" }],
+      },
+      context: {},
+    });
+    await w.app.db.getRepository("collections.fields", "tickets").create({
+      values: {
+        name: "items",
+        type: "hasMany",
+        target: "ticketItems",
+        foreignKey: "ticketId",
+        interface: "o2m",
+      },
+      context: {},
+    });
+    // Written straight to the table, as another node would: no cache invalidation here.
+    const process = await w.app.db.getModel("mhdApprovalProcesses").create({
+      title: "Tickets",
+      collectionName: "tickets",
+      mode: "items",
+      itemsField: "items",
+      titleField: "subject",
+      initiators: {},
+      steps: [{ id: "s", title: "S", agreement: "any", reviewerIds: [idOf(w.users.manager)] }],
+    });
+    const alice = await w.as("alice");
+    const ticket = (await alice.resource("tickets").create({ values: { subject: "T-1" } })).body
+      .data;
+    const item = (
+      await alice.resource("ticketItems").create({ values: { label: "a", ticketId: ticket.id } })
+    ).body.data;
+    const submitted = await call(alice, "submit", {
+      processId: process.get("id"),
+      sourceKey: ticket.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+
+    expect(
+      (await alice.resource("tickets").update({ filterByTk: ticket.id, values: { subject: "x" } }))
+        .status,
+    ).toBe(423);
+    expect(
+      (await alice.resource("ticketItems").update({ filterByTk: item.id, values: { label: "x" } }))
+        .status,
+    ).toBe(423);
+    expect(
+      (
+        await alice
+          .resource("ticketItems")
+          .create({ values: { label: "new", ticketId: ticket.id } })
+      ).status,
+    ).toBe(423);
+    // Moving an unrelated item into the locked ticket is refused too.
+    const other = (await alice.resource("tickets").create({ values: { subject: "T-2" } })).body
+      .data;
+    const stray = (
+      await alice.resource("ticketItems").create({ values: { label: "s", ticketId: other.id } })
+    ).body.data;
+    expect(
+      (
+        await alice
+          .resource("ticketItems")
+          .update({ filterByTk: stray.id, values: { ticketId: ticket.id } })
+      ).status,
+    ).toBe(423);
+  });
+});
+
 describe("submission rules and security", () => {
+  it("filters the audit snapshot by the reader's field permissions and item access", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-snap",
+      total: 777,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "Secret line", qty: 3 }],
+    });
+    const { data } = await call(alice, "submit", { processId: lineProcessId, sourceKey: order.id });
+    const requestId = (data as { id: number }).id;
+
+    type Snap = {
+      snapshot: {
+        record: Record<string, unknown>;
+        items: Array<{ key: string; values: Record<string, unknown> }>;
+      };
+    };
+    const full = (await call(alice, "get", { requestId })).data as Snap;
+    expect(full.snapshot.record).toMatchObject({ code: "PO-snap", total: 777 });
+    expect(full.snapshot.items).toHaveLength(1);
+    expect(full.snapshot.items[0]!.values).toMatchObject({ name: "Secret line" });
+
+    const limited = await w.as("limited");
+    const view = await call(limited, "get", { requestId });
+    expect(view.status, JSON.stringify(view.error)).toBe(200);
+    const snap = (view.data as Snap).snapshot;
+    expect(snap.record).toMatchObject({ code: "PO-snap" });
+    expect(snap.record).not.toHaveProperty("total");
+    expect(snap.record).not.toHaveProperty("managerId");
+    expect(snap.items).toEqual([]);
+  });
+
   it("prevents double submission, including concurrent ones", async () => {
     const alice = await w.as("alice");
     const order = await createOrder(alice, {

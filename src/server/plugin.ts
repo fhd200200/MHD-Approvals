@@ -51,8 +51,14 @@ export default class MhdApprovalsServer extends Plugin {
 
   override async load() {
     this.service = new ApprovalService(this.db);
-    this.guards = new LockGuards(this.db, this.service.store, () => this.service.bindings());
-    this.service.onProcessesChanged = () => this.guards.refresh();
+    this.guards = new LockGuards(this.db, this.service.store, () =>
+      this.service.boundCollections(),
+    );
+    this.service.onProcessesChanged = async () => {
+      this.guards.invalidate();
+      // Other nodes of a cluster drop their cached list too.
+      await this.sendSyncMessage({ type: "processesChanged" });
+    };
 
     // Internal storage is never reachable through generic collection resources.
     const blockInternal = async (ctx: Context, next: Next) => {
@@ -120,6 +126,10 @@ export default class MhdApprovalsServer extends Plugin {
 
     this.app.on("afterStart", () => this.guards.start());
     this.app.on("beforeStop", () => this.guards.stop());
+  }
+
+  override async handleSyncMessage(message: { type?: string }) {
+    if (message?.type === "processesChanged") this.guards?.invalidate();
   }
 
   override async afterEnable() {

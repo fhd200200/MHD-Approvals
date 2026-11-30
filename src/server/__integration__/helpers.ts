@@ -27,7 +27,8 @@ export interface World {
     | "outsider"
     | "admin2"
     | "auditor"
-    | "carol",
+    | "carol"
+    | "limited",
     Model
   >;
   as: (user: keyof World["users"], role?: string) => Promise<Agent>;
@@ -128,6 +129,30 @@ export async function createWorld(): Promise<World> {
     },
   });
 
+  // Can list every request, but sees only `code` on orders and nothing of order lines.
+  await roles.create({
+    values: {
+      name: "limited",
+      title: "Limited",
+      strategy: { actions: ["view"] },
+      snippets: ["pm.mhd-approvals.listAll"],
+    },
+  });
+  const rootAgent = await app.agent().login(1, "root");
+  for (const values of [
+    {
+      name: "orders",
+      usingActionsConfig: true,
+      actions: [{ name: "view", fields: ["id", "code"] }],
+    },
+    { name: "orderLines", usingActionsConfig: true, actions: [] },
+  ]) {
+    const res = await rootAgent
+      .resource("roles.dataSourceResources", "limited")
+      .create({ values: { ...values, dataSourceKey: "main" } });
+    if (res.status !== 200) throw new Error(`role resource failed: ${JSON.stringify(res.body)}`);
+  }
+
   const userRepo = app.db.getRepository("users");
   const root = (await userRepo.findOne({ filterByTk: 1 })) as Model;
   const make = async (username: string, roleNames: string[]) =>
@@ -145,6 +170,7 @@ export async function createWorld(): Promise<World> {
     admin2: await make("admin2", ["approvalAdmin"]),
     auditor: await make("auditor", ["auditor"]),
     carol: await make("carol", ["own"]),
+    limited: await make("limited", ["limited"]),
   };
   const defaultRole: Partial<Record<keyof typeof users, string>> = {
     root: "root",
@@ -152,6 +178,7 @@ export async function createWorld(): Promise<World> {
     admin2: "approvalAdmin",
     auditor: "auditor",
     carol: "own",
+    limited: "limited",
   };
   const as = async (user: keyof typeof users, role?: string) =>
     app.agent().login(users[user], role ?? defaultRole[user] ?? "staff");

@@ -41,6 +41,17 @@ export function requireCapability(actor: Actor, capability: "configure" | "listA
 }
 
 /**
+ * Fields of a collection the actor may read: `"all"` when unrestricted, `null` when
+ * the actor cannot view the collection at all.
+ */
+export function readableFields(actor: Actor, collectionName: string): Set<string> | "all" | null {
+  const access = can(actor, collectionName, "view");
+  if (!access) return null;
+  const fields = access.params?.fields;
+  return Array.isArray(fields) && fields.length > 0 ? new Set(fields) : "all";
+}
+
+/**
  * The actor's data-scope filter for viewing a collection, or throws when the
  * actor cannot view it at all. `undefined` means "no restriction".
  */

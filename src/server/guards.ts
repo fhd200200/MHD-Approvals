@@ -1,7 +1,6 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
 import { ApprovalError } from "./engine";
-import type { Binding } from "./metadata";
-import { INTERNAL_PREFIX } from "./schema";
+import { isSourceCollection } from "./metadata";
 import type { ApprovalStore } from "./store";
 
 type Data = Record<string, unknown>;
@@ -13,32 +12,39 @@ interface WriteOptions {
   attributes?: Data;
 }
 
+/** A foreign-key column on a collection and the parent collection it points to. */
 interface ParentRef {
-  parent: string;
   foreignKey: string;
-  sourceKey: string;
+  parent: string;
+  parentKey: string;
 }
 
 type Listener = Parameters<Database["on"]>[1];
 
-/** How often bindings are re-read, so that every node of a cluster picks up process changes. */
-const REFRESH_MS = 15_000;
+/** How long a node trusts its list of collections bound to a process (also invalidated by sync messages). */
+const BOUND_TTL_MS = 10_000;
+
+/** Lock-table key that marks "items of this parent are locked": `@<foreignKey>=<parentValue>`. */
+export function parentMarker(foreignKey: string, parentValue: unknown): string {
+  return `@${foreignKey}=${String(parentValue)}`;
+}
 
 /**
- * Blocks writes, through NocoBase, to records and items that are locked by an
- * approval request. Direct SQL and writes with hooks disabled are out of scope.
+ * Blocks writes, through NocoBase, to records and items locked by an approval request.
+ *
+ * The lock check always reads the lock table — it never trusts a cache — so every
+ * node of a cluster enforces locks committed by any other node. Direct SQL and
+ * writes with hooks disabled are outside this boundary.
  */
 export class LockGuards {
-  private records = new Set<string>();
-  private items = new Map<string, ParentRef[]>();
-  private loadedAt = 0;
+  private bound: { names: Set<string>; at: number } | null = null;
   private active = false;
   private readonly listeners: Array<[string, Listener]>;
 
   constructor(
     private readonly db: Database,
     private readonly store: ApprovalStore,
-    private readonly loadBindings: () => Promise<Binding[]>,
+    private readonly loadBound: () => Promise<Set<string>>,
   ) {
     this.listeners = [
       [
@@ -58,8 +64,7 @@ export class LockGuards {
     ] as Array<[string, Listener]>;
   }
 
-  async start(): Promise<void> {
-    await this.refresh();
+  start(): void {
     if (this.active) return;
     for (const [event, listener] of this.listeners) this.db.on(event, listener);
     this.active = true;
@@ -71,31 +76,16 @@ export class LockGuards {
     this.active = false;
   }
 
-  async refresh(): Promise<void> {
-    const bindings = await this.loadBindings();
-    const records = new Set<string>();
-    const items = new Map<string, ParentRef[]>();
-    for (const binding of bindings) {
-      records.add(binding.collectionName);
-      if (binding.items) {
-        const refs = items.get(binding.items.collectionName) ?? [];
-        refs.push({
-          parent: binding.collectionName,
-          foreignKey: binding.items.foreignKey,
-          sourceKey: binding.items.sourceKey,
-        });
-        items.set(binding.items.collectionName, refs);
-      }
-    }
-    this.records = records;
-    this.items = items;
-    this.loadedAt = Date.now();
+  /** Forget the cached list of bound collections (after a process change, on any node). */
+  invalidate(): void {
+    this.bound = null;
   }
 
-  private async watched(name: string): Promise<boolean> {
-    if (name.startsWith(INTERNAL_PREFIX)) return false;
-    if (Date.now() - this.loadedAt > REFRESH_MS) await this.refresh();
-    return this.records.has(name) || this.items.has(name);
+  private async isBound(name: string): Promise<boolean> {
+    if (!this.bound || Date.now() - this.bound.at > BOUND_TTL_MS) {
+      this.bound = { names: await this.loadBound(), at: Date.now() };
+    }
+    return this.bound.names.has(name);
   }
 
   private nameOf(instance: Model): string {
@@ -103,23 +93,26 @@ export class LockGuards {
     return model.collection?.name ?? model.name;
   }
 
+  private watched(name: string): boolean {
+    return isSourceCollection(this.db.getCollection(name));
+  }
+
   private async checkInstance(instance: Model, options: WriteOptions): Promise<void> {
     const name = this.nameOf(instance);
-    if (!(await this.watched(name))) return;
-    await this.check(name, [instance], options.transaction);
+    if (this.watched(name)) await this.check(name, [instance], options.transaction);
   }
 
   private async checkMany(instances: Model[], options: WriteOptions): Promise<void> {
     const first = instances[0];
     if (!first) return;
     const name = this.nameOf(first);
-    if (!(await this.watched(name))) return;
-    await this.check(name, instances, options.transaction);
+    if (this.watched(name)) await this.check(name, instances, options.transaction);
   }
 
   private async checkBulk(options: WriteOptions): Promise<void> {
     const name = options.model?.name;
-    if (!name || !options.model || !(await this.watched(name))) return;
+    if (!name || !options.model || !this.watched(name)) return;
+    await this.requireTransaction(name, options.transaction);
     const rows = await options.model.findAll({
       where: options.where,
       ...(options.transaction ? { transaction: options.transaction } : {}),
@@ -132,11 +125,55 @@ export class LockGuards {
     }
   }
 
-  private async check(name: string, instances: Model[], transaction?: Transaction): Promise<void> {
-    const pk = this.db.getCollection(name)?.model.primaryKeyAttribute;
-    if (!pk) return;
+  /**
+   * Without a transaction the guard cannot hold a row lock until the write runs, so a
+   * submission could commit in between. NocoBase's own repository writes always use one.
+   */
+  private async requireTransaction(name: string, transaction?: Transaction): Promise<void> {
+    if (!transaction && (await this.isBound(name))) {
+      throw new ApprovalError(
+        "TRANSACTION_REQUIRED",
+        `Writes to "${name}" must run in a database transaction because it is used by an approval process.`,
+      );
+    }
+  }
 
-    // The record itself (existing rows only: a new row cannot be locked yet).
+  /** Foreign keys of this collection: its belongsTo fields and other collections' hasMany into it. */
+  private parentRefs(name: string): ParentRef[] {
+    const refs = new Map<string, ParentRef>();
+    const add = (ref: ParentRef) => refs.set(`${ref.parent}:${ref.foreignKey}`, ref);
+    const collection = this.db.getCollection(name);
+    for (const field of collection.fields.values()) {
+      if (field.type === "belongsTo" && field.target && field.options.foreignKey) {
+        const parent = this.db.getCollection(field.target as string);
+        if (!isSourceCollection(parent)) continue;
+        add({
+          foreignKey: field.options.foreignKey as string,
+          parent: parent.name,
+          parentKey: (field.options.targetKey as string) ?? parent.model.primaryKeyAttribute,
+        });
+      }
+    }
+    for (const other of this.db.collections.values()) {
+      if (!isSourceCollection(other)) continue;
+      for (const field of other.fields.values()) {
+        if (field.type === "hasMany" && field.target === name && field.options.foreignKey) {
+          add({
+            foreignKey: field.options.foreignKey as string,
+            parent: other.name,
+            parentKey: (field.options.sourceKey as string) ?? other.model.primaryKeyAttribute,
+          });
+        }
+      }
+    }
+    return [...refs.values()];
+  }
+
+  private async check(name: string, instances: Model[], transaction?: Transaction): Promise<void> {
+    await this.requireTransaction(name, transaction);
+    const pk = this.db.getCollection(name).model.primaryKeyAttribute;
+
+    // Own keys (existing rows only: a new row cannot be locked yet).
     const keys = new Set<string>();
     for (const instance of instances) {
       if (instance.isNewRecord) continue;
@@ -144,45 +181,44 @@ export class LockGuards {
         if (value !== undefined && value !== null) keys.add(String(value));
       }
     }
-    if (keys.size > 0) {
-      if (transaction) await this.rowLock(name, pk, [...keys], transaction);
-      const locked = await this.store.lockedKeys(name, [...keys], transaction);
-      if (locked.size > 0) throw lockedError(locked);
-    }
 
-    // Items: adding, editing, removing or re-parenting an item of a locked parent.
-    for (const ref of this.items.get(name) ?? []) {
-      const parentValues = new Set<string>();
+    // Parent markers: adding, editing, removing or re-parenting an item of a locked parent.
+    const markers = new Set<string>();
+    const parents: Array<{ ref: ParentRef; values: Set<string> }> = [];
+    for (const ref of this.parentRefs(name)) {
+      const values = new Set<string>();
       for (const instance of instances) {
         for (const value of [instance.get(ref.foreignKey), instance.previous(ref.foreignKey)]) {
-          if (value !== undefined && value !== null) parentValues.add(String(value));
+          if (value !== undefined && value !== null) values.add(String(value));
         }
       }
-      if (parentValues.size === 0) continue;
-      const parent = this.db.getCollection(ref.parent);
-      const parentPk = parent.model.primaryKeyAttribute;
-      const parents = await parent.model.findAll({
-        where: { [ref.sourceKey]: [...parentValues] },
-        attributes: [parentPk],
-        ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {}),
-      });
-      const locked = await this.store.lockedKeys(
-        ref.parent,
-        parents.map((p) => String(p.get(parentPk))),
-        transaction,
-      );
-      if (locked.size > 0) throw lockedError(locked);
+      for (const value of values) markers.add(parentMarker(ref.foreignKey, value));
+      if (values.size > 0) parents.push({ ref, values });
     }
-  }
+    if (keys.size === 0 && markers.size === 0) return;
 
-  /** Waits for a concurrent submission of the same record to finish before checking. */
-  private async rowLock(name: string, pk: string, keys: string[], transaction: Transaction) {
-    await this.db.getCollection(name).model.findAll({
-      where: { [pk]: keys },
-      attributes: [pk],
-      transaction,
-      lock: transaction.LOCK.UPDATE,
-    });
+    if (transaction) {
+      // Serialise with a concurrent submission, which holds FOR UPDATE on the source row.
+      if (keys.size > 0) {
+        await this.db.getCollection(name).model.findAll({
+          where: { [pk]: [...keys] },
+          attributes: [pk],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+      }
+      for (const { ref, values } of parents) {
+        await this.db.getCollection(ref.parent).model.findAll({
+          where: { [ref.parentKey]: [...values] },
+          attributes: [ref.parentKey],
+          transaction,
+          lock: transaction.LOCK.SHARE,
+        });
+      }
+    }
+
+    const locked = await this.store.lockedKeys(name, [...keys, ...markers], transaction);
+    if (locked.size > 0) throw lockedError(locked);
   }
 }
 

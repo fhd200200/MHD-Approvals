@@ -2,6 +2,7 @@ import type { Database, Model, Transaction } from "@nocobase/database";
 import { Op } from "@nocobase/database";
 import {
   hasCapability,
+  readableFields,
   requireCapability,
   requireVisibleRecord,
   visibleKeys,
@@ -36,6 +37,7 @@ import {
   snapshotOf,
   validateProcess,
 } from "./metadata";
+import { parentMarker } from "./guards";
 import { ApprovalStore } from "./store";
 import type { ProcessInput } from "./validation";
 
@@ -184,13 +186,17 @@ export class ApprovalService {
     };
   }
 
-  /** Every process's lock binding — used by the record-lock guards. */
-  async bindings() {
+  /** Collections (records and item collections) used by any process, enabled or not. */
+  async boundCollections(): Promise<Set<string>> {
     const rows = await this.store.model("mhdApprovalProcesses").findAll();
-    return rows
-      .map((row) => plain(row) as unknown as ProcessRow)
-      .filter((p) => this.db.getCollection(p.collectionName))
-      .map((p) => bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined }));
+    const names = new Set<string>();
+    for (const p of rows.map((row) => plain(row) as unknown as ProcessRow)) {
+      names.add(p.collectionName);
+      if (!this.db.getCollection(p.collectionName)) continue;
+      const binding = bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined });
+      if (binding.items) names.add(binding.items.collectionName);
+    }
+    return names;
   }
 
   private async findProcess(id: number, transaction?: Transaction): Promise<Model> {
@@ -281,7 +287,8 @@ export class ApprovalService {
 
       let itemKeys = [RECORD_ITEM_ID];
       let itemsCollection: string | null = null;
-      let itemSnapshots: Data[] = [];
+      let itemSnapshots: Array<{ key: string; values: Data }> = [];
+      let parentLock: { collectionName: string; recordKey: string } | null = null;
       const binding = bindingOf(this.db, {
         ...process,
         itemsField: process.itemsField ?? undefined,
@@ -292,13 +299,22 @@ export class ApprovalService {
         itemsCollection = binding.items.collectionName;
         const target = this.db.getCollection(itemsCollection);
         const itemPk = primaryKey(target);
+        const parentValue = locked.get(binding.items.sourceKey) as string;
+        // Marks "items of this parent are locked": blocks adding or moving items into it.
+        parentLock = {
+          collectionName: itemsCollection,
+          recordKey: parentMarker(binding.items.foreignKey, parentValue),
+        };
         const items = await target.model.findAll({
-          where: { [binding.items.foreignKey]: locked.get(binding.items.sourceKey) as string },
+          where: { [binding.items.foreignKey]: parentValue },
           order: [[itemPk, "ASC"]],
           transaction,
         });
         itemKeys = items.map((i) => String(i.get(itemPk)));
-        itemSnapshots = items.map((i) => snapshotOf(target, i.toJSON() as Data));
+        itemSnapshots = items.map((i) => ({
+          key: String(i.get(itemPk)),
+          values: snapshotOf(target, i.toJSON() as Data),
+        }));
       }
       const state = startRequest(steps, itemKeys);
 
@@ -341,6 +357,7 @@ export class ApprovalService {
                 recordKey,
               }))
             : []),
+          ...(parentLock ? [parentLock] : []),
         ],
         transaction,
       );
@@ -589,9 +606,44 @@ export class ApprovalService {
         data: e.get("data"),
         createdAt: e.get("createdAt"),
       })),
-      snapshot: request.get("snapshot"),
+      snapshot: await this.readableSnapshot(actor, request),
       permissions: await this.permissions(actor, request, state),
     };
+  }
+
+  /**
+   * The audit snapshot, reduced to what the reader may see today: their permitted
+   * fields on the source and item collections, and only items within their data scope.
+   */
+  private async readableSnapshot(actor: Actor, request: Model) {
+    const stored = (request.get("snapshot") ?? {}) as {
+      record?: Data;
+      items?: Array<{ key: string; values: Data }>;
+    };
+    const pick = (values: Data | undefined, fields: Set<string> | "all") =>
+      Object.fromEntries(
+        Object.entries(values ?? {}).filter(([k]) => fields === "all" || fields.has(k)),
+      );
+    const recordFields = readableFields(actor, request.get("sourceCollection") as string);
+    const record = recordFields ? pick(stored.record, recordFields) : {};
+
+    let items: Array<{ key: string; values: Data }> = [];
+    const itemsCollection = request.get("itemsCollection") as string | null;
+    if (itemsCollection && stored.items?.length && this.db.getCollection(itemsCollection)) {
+      const itemFields = readableFields(actor, itemsCollection);
+      if (itemFields) {
+        const visible = await visibleKeys(
+          actor,
+          this.db,
+          itemsCollection,
+          stored.items.map((i) => i.key),
+        );
+        items = stored.items
+          .filter((i) => visible.has(i.key))
+          .map((i) => ({ key: i.key, values: pick(i.values, itemFields) }));
+      }
+    }
+    return { record, items };
   }
 
   /** What the actor may do next — the client renders buttons from this, never its own rules. */

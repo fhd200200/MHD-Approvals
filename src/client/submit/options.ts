@@ -52,7 +52,7 @@ export function submitChoices(e: Eligibility): SubmitChoices {
     .map((p) => ({ id: p.id, title: p.title, reason: reasonText(p.reason) }));
   let blocked: string | null = null;
   if (available.length === 0) {
-    if (e.processes.length === 0) blocked = "No approval process is set up for these records.";
+    if (e.processes.length === 0) blocked = "No enabled approval process applies to these records.";
     else {
       // The record's own state (in review, approved) applies to every process.
       const codes = e.processes.map((p) => p.reason);

@@ -14,7 +14,7 @@ describe("submitChoices", () => {
   it("reports that no process is set up", () => {
     const c = submitChoices(e());
     expect(c.available).toEqual([]);
-    expect(c.blocked).toBe("No approval process is set up for these records.");
+    expect(c.blocked).toBe("No enabled approval process applies to these records.");
     expect(c.defaultId).toBeNull();
   });
 

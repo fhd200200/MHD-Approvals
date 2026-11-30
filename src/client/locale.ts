@@ -112,7 +112,8 @@ export const AR: Record<string, string> = {
     "لا يعيد إرسال هذا السجل إلا مقدّمه الأصلي، وعبر المسار نفسه.",
   "This process is disabled.": "هذا المسار موقوف.",
   "This process cannot be used for this record.": "لا يمكن استخدام هذا المسار لهذا السجل.",
-  "No approval process is set up for these records.": "لا يوجد مسار اعتماد مُعدّ لهذه السجلات.",
+  "No enabled approval process applies to these records.":
+    "لا يوجد مسار اعتماد مفعّل لهذه السجلات.",
   "None of the approval processes can be used for this record.":
     "لا يمكن استخدام أي من مسارات الاعتماد لهذا السجل.",
   Both: "الاثنان معًا",

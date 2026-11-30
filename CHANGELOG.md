@@ -12,7 +12,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- Release packaging: `npm run package` writes the Plugin Manager archive (`release/*.tgz`, checked: server and both clients, no source maps) and its SHA256; pushing a `v*` tag publishes them as a GitHub Release. Verified by uploading the archive through Plugin Manager on a clean NocoBase 2.2.53 and running the browser tests on it.
+- Release packaging: `npm run package` writes the Plugin Manager archive (`release/*.tgz`, checked: server and both clients, no source maps) and its SHA256; merging a new version to `main` publishes them as a GitHub Release. Verified by uploading the archive through Plugin Manager on a clean NocoBase 2.2.53 and running the browser tests on it.
 - Browser tests (Playwright) for the whole flow on NocoBase 2.2.53: process setup, page design, submission and locking, partial approval over two steps, return and resubmission in Arabic, and access by an outsider. `scripts/e2e-app.sh` prepares the app; the "Browser tests" workflow runs them on demand and saves screenshots.
 - "Approval requests" block (tabs: waiting for me, submitted by me, involving me, and all for users with `listAll`), and the request page at `/admin/mhd-approvals/requests/:id` that server notifications link to: status, actions, submitted values, line items with their status, and the timeline.
 - "Approval status" table column (one `statuses` call per table, refreshed after approval actions), and "Approve selected" / "Reject selected" actions for a record's items table: they decide the selected line items the reader may decide and say how many were skipped.

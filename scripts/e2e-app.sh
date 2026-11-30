@@ -9,7 +9,10 @@
 # database is reinstalled on every run, so the tests always start from nothing.
 set -euo pipefail
 
-APP_DIR=$(realpath -m "${1:?usage: scripts/e2e-app.sh <app-dir>}")
+APP_ARG=${1:?usage: scripts/e2e-app.sh <app-dir>}
+# Absolute path without GNU-only `realpath -m` (macOS has BSD realpath).
+mkdir -p "$(dirname "$APP_ARG")"
+APP_DIR="$(cd "$(dirname "$APP_ARG")" && pwd)/$(basename "$APP_ARG")"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export DB_DIALECT=postgres
 export DB_HOST=${DB_HOST:-127.0.0.1}
@@ -20,7 +23,6 @@ export DB_PASSWORD=${DB_PASSWORD:-nocobase}
 export APP_PORT=${APP_PORT:-13000}
 
 if [ ! -d "$APP_DIR/node_modules" ]; then
-  mkdir -p "$(dirname "$APP_DIR")"
   (cd "$(dirname "$APP_DIR")" && npx -y create-nocobase-app@2.2.53 "$(basename "$APP_DIR")" -d postgres \
     -e DB_HOST="$DB_HOST" -e DB_PORT="$DB_PORT" -e DB_DATABASE="$DB_DATABASE" \
     -e DB_USER="$DB_USER" -e DB_PASSWORD="$DB_PASSWORD")

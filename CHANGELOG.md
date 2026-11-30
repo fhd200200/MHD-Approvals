@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- "Submit for approval" record action (table rows and details blocks): shows the processes the user can submit with, or why the record cannot be submitted, and takes an optional comment.
 - Settings page (Settings > MHD Approvals): list, enable, edit and delete approval processes, and edit them in a five-section drawer (source, initiators, steps, notifications and options, review). English and Arabic, with right-to-left layout in Arabic.
 - Transactional outbox for side effects: rows are written with the approval change and delivered after commit by any node, with leases (renewed while a delivery runs), exponential-backoff retries and a periodic sweep.
 - Notifications through Notification manager (process `notificationChannel`): reviewers when a step starts, the initiator on completion and return, reviewers on withdrawal. Messages carry no record values; English or Arabic by the app's default language. The channel is validated when the process is saved, and `metadata` lists the channels.

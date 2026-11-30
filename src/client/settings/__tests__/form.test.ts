@@ -1,0 +1,190 @@
+import { describe, expect, it } from "vitest";
+import type { MetadataField, ProcessRow } from "../../api";
+import {
+  emptyForm,
+  emptyStep,
+  fieldChoices,
+  operatorsFor,
+  toFormValues,
+  toProcessInput,
+} from "../form";
+
+const field = (name: string, type: string, target: string | null = null): MetadataField => ({
+  name,
+  type,
+  interface: null,
+  title: name,
+  target,
+});
+
+const fields = [
+  field("code", "string"),
+  field("total", "double"),
+  field("urgent", "boolean"),
+  field("data", "json"),
+  field("manager", "belongsTo", "users"),
+  field("watchers", "belongsToMany", "users"),
+  field("department", "belongsTo", "departments"),
+  field("lines", "hasMany", "orderLines"),
+];
+
+const row: ProcessRow = {
+  id: 3,
+  title: "Purchase order",
+  description: null,
+  collectionName: "orders",
+  mode: "items",
+  itemsField: "lines",
+  titleField: "code",
+  initiators: { userIds: [7], roleNames: ["staff"] },
+  steps: [
+    {
+      id: "manager",
+      title: "Manager",
+      agreement: "all",
+      reviewerIds: [],
+      reviewerField: "manager",
+    },
+    {
+      id: "finance",
+      title: "Finance",
+      agreement: "any",
+      reviewerIds: ["8", 9],
+      conditions: [
+        { field: "total", operator: "gte", value: 1000 },
+        { field: "code", operator: "in", value: ["A", "B"] },
+      ],
+    },
+  ],
+  lockAfterApproval: true,
+  notificationChannel: null,
+  enabled: true,
+  revision: 4,
+};
+
+describe("process form conversion", () => {
+  it("round-trips a saved process", () => {
+    const form = toFormValues(row);
+    expect(form.description).toBeUndefined();
+    expect(form.notificationChannel).toBeUndefined();
+    expect(form.initiatorUserIds).toEqual(["7"]);
+    expect(form.steps[0]!.reviewerSource).toBe("field");
+    expect(form.steps[1]!.reviewerIds).toEqual(["8", "9"]);
+    expect(form.steps[1]!.conditions[1]!.values).toEqual(["A", "B"]);
+
+    expect(toProcessInput(form, fields)).toEqual({
+      title: "Purchase order",
+      collectionName: "orders",
+      mode: "items",
+      itemsField: "lines",
+      titleField: "code",
+      initiators: { userIds: ["7"], roleNames: ["staff"] },
+      steps: [
+        {
+          id: "manager",
+          title: "Manager",
+          agreement: "all",
+          reviewerIds: [],
+          reviewerField: "manager",
+          conditions: [],
+        },
+        {
+          id: "finance",
+          title: "Finance",
+          agreement: "any",
+          reviewerIds: ["8", "9"],
+          conditions: [
+            { field: "total", operator: "gte", value: 1000 },
+            { field: "code", operator: "in", value: ["A", "B"] },
+          ],
+        },
+      ],
+      lockAfterApproval: true,
+      enabled: true,
+    });
+  });
+
+  it("keeps fixed reviewers together with a reviewer field", () => {
+    const saved = structuredClone(row);
+    saved.steps[0] = { ...saved.steps[0]!, reviewerIds: ["5"], reviewerField: "manager" };
+    const form = toFormValues(saved);
+    expect(form.steps[0]!.reviewerSource).toBe("both");
+    const step = toProcessInput(form, fields).steps[0]!;
+    expect(step.reviewerIds).toEqual(["5"]);
+    expect(step.reviewerField).toBe("manager");
+  });
+
+  it("keeps commas inside list values", () => {
+    const saved = structuredClone(row);
+    saved.steps[1]!.conditions = [
+      { field: "code", operator: "in", value: ["North, East", "West"] },
+    ];
+    const form = toFormValues(saved);
+    expect(form.steps[1]!.conditions[0]).toEqual({
+      field: "code",
+      operator: "in",
+      values: ["North, East", "West"],
+    });
+    expect(toProcessInput(form, fields).steps[1]!.conditions).toEqual([
+      { field: "code", operator: "in", value: ["North, East", "West"] },
+    ]);
+  });
+
+  it("offers no list operators for boolean fields", () => {
+    expect(operatorsFor("boolean")).not.toContain("in");
+    expect(operatorsFor("boolean")).not.toContain("notIn");
+    expect(operatorsFor("string")).toContain("in");
+  });
+
+  it("sends only the chosen reviewer source and drops the items field for whole records", () => {
+    const form = toFormValues(row);
+    form.mode = "record";
+    form.steps[0]!.reviewerSource = "users";
+    form.steps[0]!.reviewerIds = ["5"];
+    const input = toProcessInput(form, fields);
+    expect(input.itemsField).toBeUndefined();
+    expect(input.steps[0]).toEqual({
+      id: "manager",
+      title: "Manager",
+      agreement: "all",
+      reviewerIds: ["5"],
+      conditions: [],
+    });
+  });
+
+  it("types condition values by field and operator", () => {
+    const form = emptyForm();
+    form.steps[0]!.conditions = [
+      { field: "total", operator: "gt", value: " 10.5 " },
+      { field: "total", operator: "in", values: ["1", " 2", "", "3"] },
+      { field: "urgent", operator: "in", values: ["true"] },
+      { field: "urgent", operator: "eq", value: "true" },
+      { field: "code", operator: "eq", value: "007" },
+      { field: "code", operator: "empty", value: "ignored" },
+      { operator: "eq", value: "no field" },
+    ];
+    expect(toProcessInput(form, fields).steps[0]!.conditions).toEqual([
+      { field: "total", operator: "gt", value: 10.5 },
+      { field: "total", operator: "in", value: [1, 2, 3] },
+      { field: "urgent", operator: "in", value: ["true"] },
+      { field: "urgent", operator: "eq", value: true },
+      { field: "code", operator: "eq", value: "007" },
+      { field: "code", operator: "empty" },
+    ]);
+  });
+
+  it("creates unique, valid step ids", () => {
+    const a = emptyStep();
+    const b = emptyStep([a.id]);
+    expect(a.id).not.toBe(b.id);
+    expect(a.id).toMatch(/^[A-Za-z0-9_-]{1,40}$/);
+  });
+
+  it("offers suitable fields for each setting", () => {
+    const choices = fieldChoices(fields);
+    expect(choices.titleFields.map((f) => f.name)).toEqual(["code", "total", "urgent"]);
+    expect(choices.itemsFields.map((f) => f.name)).toEqual(["lines"]);
+    expect(choices.reviewerFields.map((f) => f.name)).toEqual(["manager", "watchers"]);
+    expect(choices.conditionFields.map((f) => f.name)).toEqual(["code", "total", "urgent", "data"]);
+  });
+});

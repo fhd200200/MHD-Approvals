@@ -50,7 +50,8 @@ export interface FormStep {
   id: string;
   title: string;
   agreement: "all" | "any";
-  reviewerSource: "users" | "field";
+  /** Fixed users, a user field on the record, or both (the engine combines them). */
+  reviewerSource: "users" | "field" | "both";
   reviewerIds: string[];
   reviewerField?: string;
   /** `value` for single-value operators; `values` (one entry per item) for `in` / `notIn`. */
@@ -120,7 +121,7 @@ export function toFormValues(row: ProcessRow): FormValues {
       id: s.id,
       title: s.title,
       agreement: s.agreement,
-      reviewerSource: s.reviewerField ? "field" : "users",
+      reviewerSource: s.reviewerField ? (s.reviewerIds?.length ? "both" : "field") : "users",
       reviewerIds: (s.reviewerIds ?? []).map(String),
       reviewerField: s.reviewerField,
       conditions: (s.conditions ?? []).map(conditionToForm),
@@ -172,8 +173,8 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
       id: s.id,
       title: s.title.trim(),
       agreement: s.agreement,
-      reviewerIds: s.reviewerSource === "users" ? s.reviewerIds : [],
-      ...(s.reviewerSource === "field" && s.reviewerField
+      reviewerIds: s.reviewerSource !== "field" ? s.reviewerIds : [],
+      ...(s.reviewerSource !== "users" && s.reviewerField
         ? { reviewerField: s.reviewerField }
         : {}),
       conditions: s.conditions

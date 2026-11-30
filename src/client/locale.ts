@@ -115,6 +115,8 @@ export const AR: Record<string, string> = {
   "No approval process is set up for these records.": "لا يوجد مسار اعتماد مُعدّ لهذه السجلات.",
   "None of the approval processes can be used for this record.":
     "لا يمكن استخدام أي من مسارات الاعتماد لهذا السجل.",
+  Both: "الاثنان معًا",
+  "Enter a value.": "أدخل قيمة.",
 };
 
 /** Registers the texts with the application's i18next instance. */

@@ -83,6 +83,22 @@ describe("process administration", () => {
       values: { ...lineProcess(w), titleField: "secretToken" },
     });
     expect(sensitiveField.status).toBe(422);
+    const toManyCondition = await call(root, "saveProcess", {
+      values: {
+        ...lineProcess(w),
+        steps: [
+          {
+            id: "s",
+            title: "S",
+            agreement: "all",
+            reviewerIds: ["1"],
+            conditions: [{ field: "lines.qty", operator: "in", value: [2] }],
+          },
+        ],
+      },
+    });
+    expect(toManyCondition.status).toBe(422);
+    expect(toManyCondition.error?.message).toMatch(/to-many/);
     const notHasMany = await call(root, "saveProcess", {
       values: { ...lineProcess(w), itemsField: "manager" },
     });
@@ -386,6 +402,31 @@ describe("lock enforcement details", () => {
           .update({ filterByTk: order.id, values: { total: 2 }, transaction });
       }),
     ).rejects.toThrow(/locked by approval request/);
+  });
+
+  it("checks rows that a bulk create would overwrite on duplicate keys", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-upsert",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const submitted = await call(alice, "submit", {
+      processId: lineProcessId,
+      sourceKey: order.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    await expect(
+      w.app.db.sequelize.transaction((transaction) =>
+        w.app.db.getModel("orders").bulkCreate([{ id: order.id, code: "PO-upsert", total: 999 }], {
+          updateOnDuplicate: ["total"],
+          transaction,
+        }),
+      ),
+    ).rejects.toThrow(/locked by approval request/);
+    const fresh = await w.app.db.getModel("orders").findOne({ where: { id: order.id } });
+    expect(Number(fresh?.get("total"))).toBe(1);
   });
 
   it("enforces locks without relying on any cached process list", async () => {

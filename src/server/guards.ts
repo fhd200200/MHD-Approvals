@@ -10,6 +10,7 @@ interface WriteOptions {
   model?: { name: string; findAll: (o: Data) => Promise<Model[]> };
   where?: Data;
   attributes?: Data;
+  updateOnDuplicate?: string[];
 }
 
 /** A foreign-key column on a collection and the parent collection it points to. */
@@ -106,7 +107,9 @@ export class LockGuards {
     const first = instances[0];
     if (!first) return;
     const name = this.nameOf(first);
-    if (this.watched(name)) await this.check(name, instances, options.transaction);
+    if (!this.watched(name)) return;
+    // With updateOnDuplicate, "new" instances may overwrite existing rows: check their keys too.
+    await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
   }
 
   private async checkBulk(options: WriteOptions): Promise<void> {
@@ -172,14 +175,19 @@ export class LockGuards {
     return [...refs.values()];
   }
 
-  private async check(name: string, instances: Model[], transaction?: Transaction): Promise<void> {
+  private async check(
+    name: string,
+    instances: Model[],
+    transaction?: Transaction,
+    mayExist = false,
+  ): Promise<void> {
     await this.requireTransaction(name, transaction);
     const pk = this.db.getCollection(name).model.primaryKeyAttribute;
 
     // Own keys (existing rows only: a new row cannot be locked yet).
     const keys = new Set<string>();
     for (const instance of instances) {
-      if (instance.isNewRecord) continue;
+      if (instance.isNewRecord && !mayExist) continue;
       for (const value of [instance.get(pk), instance.previous(pk)]) {
         if (value !== undefined && value !== null) keys.add(String(value));
       }

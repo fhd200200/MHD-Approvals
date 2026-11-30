@@ -62,6 +62,8 @@ function requireSource(db: Database, name: string): Collection {
 interface ResolvedPath {
   /** Association prefixes that must be appended to load this path. */
   appends: string[];
+  /** True when the path passes through a to-many association (it can yield several values). */
+  toMany: boolean;
   last: Field;
 }
 
@@ -70,6 +72,7 @@ export function resolvePath(db: Database, collectionName: string, path: string):
   let collection = db.getCollection(collectionName);
   const parts = path.split(".");
   const appends: string[] = [];
+  let toMany = false;
   let field: Field | undefined;
   for (const [index, part] of parts.entries()) {
     field = collection?.getField(part);
@@ -81,6 +84,7 @@ export function resolvePath(db: Database, collectionName: string, path: string):
     }
     if (isAssociation(field)) {
       appends.push(parts.slice(0, index + 1).join("."));
+      if (!isSingleAssociation(field)) toMany = true;
       collection = db.getCollection(field.target as string);
     } else if (index < parts.length - 1) {
       throw new ApprovalError(
@@ -89,7 +93,7 @@ export function resolvePath(db: Database, collectionName: string, path: string):
       );
     }
   }
-  return { appends, last: field as Field };
+  return { appends, toMany, last: field as Field };
 }
 
 export interface Binding {
@@ -157,7 +161,13 @@ export function validateProcess(db: Database, input: ProcessInput): void {
       }
     }
     for (const condition of step.conditions) {
-      const { last } = resolvePath(db, input.collectionName, condition.field);
+      const { last, toMany } = resolvePath(db, input.collectionName, condition.field);
+      if (toMany) {
+        throw new ApprovalError(
+          "INVALID_PROCESS",
+          `Condition field "${condition.field}" goes through a to-many association; use a field of the record or of a single related record.`,
+        );
+      }
       if (isAssociation(last)) {
         throw new ApprovalError(
           "INVALID_PROCESS",

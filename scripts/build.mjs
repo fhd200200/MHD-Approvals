@@ -1,0 +1,122 @@
+// Builds the plugin:
+//   dist/server/index.js     CommonJS, NocoBase packages external, other dependencies bundled.
+//   dist/client/index.js     Plugin for the main application (`@nocobase/client`), which in
+//                            NocoBase 2.x hosts the flow-engine pages and loads every plugin.
+//   dist/client-v2/index.js  Plugin for the standalone client-v2 application.
+// Both are AMD modules for NocoBase's RequireJS loader; the libraries the host shares
+// (React, antd, flow-engine…) are external.
+import { build } from "esbuild";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+
+const minify = !process.argv.includes("--dev");
+
+/** Modules the NocoBase client provides to plugins (client-v2 `utils/globalDeps`). */
+const HOST_MODULES = [
+  "react",
+  "react-dom",
+  "react/jsx-runtime",
+  "react-router",
+  "react-router-dom",
+  "antd",
+  "@ant-design/icons",
+  "@ant-design/cssinjs",
+  "antd-style",
+  "i18next",
+  "react-i18next",
+  "@formily/antd-v5",
+  "@formily/core",
+  "@formily/react",
+  "@formily/reactive",
+  "@formily/shared",
+  "@nocobase/utils",
+  "@nocobase/utils/client",
+  "@nocobase/client-v2",
+  "@nocobase/flow-engine",
+  "@nocobase/evaluators",
+  "@nocobase/evaluators/client",
+  "@dnd-kit/core",
+  "@dnd-kit/sortable",
+  "@ctrl/tinycolor",
+  "ahooks",
+  "axios",
+  "dayjs",
+  "lodash",
+  "@emotion/css",
+  "file-saver",
+];
+
+const banner = `/* MHD Approvals — built ${new Date().toISOString().slice(0, 10)} */`;
+
+async function buildServer() {
+  await build({
+    entryPoints: ["src/server/index.ts"],
+    outfile: "dist/server/index.js",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+    sourcemap: true,
+    external: ["@nocobase/*", "sequelize"],
+    banner: { js: banner },
+    logLevel: "info",
+  });
+}
+
+/**
+ * esbuild has no AMD output: bundle as CommonJS, then wrap it in an anonymous
+ * `define(deps, factory)` whose `require` returns the host's shared modules.
+ */
+async function buildClient(entry, outfile, host) {
+  const result = await build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "cjs",
+    target: "es2020",
+    jsx: "automatic",
+    minify,
+    metafile: true,
+    external: host,
+    logLevel: "info",
+  });
+  const used = new Set();
+  for (const input of Object.values(result.metafile.inputs)) {
+    for (const imported of input.imports) {
+      if (imported.external && !imported.path.startsWith("<")) used.add(imported.path);
+    }
+  }
+  const unknown = [...used].filter((name) => !host.includes(name));
+  if (unknown.length) throw new Error(`Not provided by the host: ${unknown.join(", ")}`);
+  const deps = [...used].sort();
+  const code = result.outputFiles[0].text;
+  const wrapped = `${banner}
+define(${JSON.stringify(deps)}, function () {
+  var __deps = {};
+  var __args = arguments;
+  ${JSON.stringify(deps)}.forEach(function (name, i) { __deps[name] = __args[i]; });
+  var require = function (name) {
+    if (!(name in __deps)) throw new Error("MHD Approvals: missing module " + name);
+    return __deps[name];
+  };
+  var module = { exports: {} };
+  var exports = module.exports;
+${code}
+  return module.exports;
+});
+`;
+  await mkdir(outfile.slice(0, outfile.lastIndexOf("/")), { recursive: true });
+  await writeFile(outfile, wrapped);
+}
+
+await rm("dist", { recursive: true, force: true });
+await Promise.all([
+  buildServer(),
+  // The main application (NocoBase 2.x "/admin"), which hosts flow-engine pages.
+  buildClient("src/client/index.tsx", "dist/client/index.js", [
+    ...HOST_MODULES,
+    "@nocobase/client",
+  ]),
+  // The standalone client-v2 application.
+  buildClient("src/client-v2/index.tsx", "dist/client-v2/index.js", HOST_MODULES),
+]);

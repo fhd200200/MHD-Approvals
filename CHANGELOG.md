@@ -6,10 +6,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Transactional outbox for side effects: rows are written with the approval change and delivered after commit by any node, with leases, exponential-backoff retries and a periodic sweep.
+- Notifications through Notification manager (process `notificationChannel`): reviewers when a step starts, the initiator on completion and return, reviewers on withdrawal. Messages carry no record values; English or Arabic by the app's default language. The channel is validated when the process is saved, and `metadata` lists the channels.
+- Workflow integration: an "Approval event" trigger (filter by process and event) and a "Submit for approval" node (it applies the process's initiator rules to the named initiator). Executions are deduplicated by event key.
 - Project skeleton: TypeScript strict, ESLint, Prettier, Vitest, CI.
 - Server plugin for NocoBase 2.x: internal collections, the `mhdApprovals` resource (submit, decide, return, withdraw, get, list, eligibility, statuses, and process administration), strict input validation, and `configure` / `listAll` ACL snippets.
 - Record locking: records and their items cannot be edited, deleted, re-parented or extended through NocoBase while in review, and after approval when the process keeps the lock.
 - Lists apply the reader's source permissions and data scope before counting and paginating; titles are masked when the title field is not readable.
+- Guards check `Model.upsert` (the existing row it would overwrite and the parent it points to, and it requires a transaction on process-bound collections).
 - Guards check existing rows targeted by `bulkCreate` with `updateOnDuplicate`; step conditions cannot go through to-many associations.
 - Submissions recheck record visibility after acquiring the row lock, and hold a shared lock on their process so it cannot be deleted mid-submission.
 - The plugin's transactions use READ COMMITTED on every dialect, so a submission that waited for a row lock reads the committed values.

@@ -38,6 +38,8 @@ import {
   snapshotOf,
   validateProcess,
 } from "./metadata";
+import type { Effects } from "./effects";
+import { fromEngine } from "./effects";
 import { parentMarker } from "./guards";
 import { ApprovalStore } from "./store";
 import type { ProcessInput } from "./validation";
@@ -66,6 +68,8 @@ export class ApprovalService {
   readonly store: ApprovalStore;
   /** Called after a process is created, changed or deleted (lock bindings depend on it). */
   onProcessesChanged: () => Promise<void> = async () => {};
+  /** Writes notifications and workflow events to the outbox (set by the plugin). */
+  effects: Effects | null = null;
 
   constructor(private readonly db: Database) {
     this.store = new ApprovalStore(db);
@@ -76,7 +80,9 @@ export class ApprovalService {
    * Under MySQL's default REPEATABLE READ, a read after waiting for a row lock could
    * still return the transaction's older snapshot.
    */
-  private transaction<T>(fn: (t: Transaction) => Promise<T>): Promise<T> {
+  private transaction<T>(fn: (t: Transaction) => Promise<T>, outer?: Transaction): Promise<T> {
+    // A caller's transaction (a synchronous workflow) is joined, not nested.
+    if (outer) return fn(outer);
     return this.db.sequelize.transaction(
       { isolationLevel: SequelizeTransaction.ISOLATION_LEVELS.READ_COMMITTED },
       fn,
@@ -99,6 +105,7 @@ export class ApprovalService {
   async saveProcess(actor: Actor, id: number | undefined, values: ProcessInput) {
     requireCapability(actor, "configure");
     validateProcess(this.db, values);
+    await this.requireChannel(values.notificationChannel);
     const Processes = this.store.model("mhdApprovalProcesses");
     const row = await this.transaction(async (transaction) => {
       if (id === undefined) return Processes.create({ ...values, revision: 1 }, { transaction });
@@ -161,6 +168,19 @@ export class ApprovalService {
     return { id };
   }
 
+  /** A process may only name a notification channel that exists. */
+  private async requireChannel(name: string | undefined): Promise<void> {
+    if (!name) return;
+    const channels = this.db.getCollection("notificationChannels");
+    const found = channels ? await channels.model.count({ where: { name } }) : 0;
+    if (found === 0) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        `Notification channel "${name}" was not found. Create it in Notification manager first.`,
+      );
+    }
+  }
+
   /** Collections, fields, users and roles for the process editor. */
   async metadata(actor: Actor) {
     requireCapability(actor, "configure");
@@ -185,6 +205,13 @@ export class ApprovalService {
       }),
       this.db.getModel("roles").findAll({ attributes: ["name", "title"] }),
     ]);
+    const channelCollection = this.db.getCollection("notificationChannels");
+    const channels = channelCollection
+      ? await channelCollection.model.findAll({
+          attributes: ["name", "title", "notificationType"],
+          order: [["createdAt", "ASC"]],
+        })
+      : [];
     return {
       collections,
       users: users.map((u) => ({
@@ -194,6 +221,11 @@ export class ApprovalService {
       roles: roles
         .filter((r) => r.get("name") !== "anonymous")
         .map((r) => ({ name: r.get("name") as string, title: r.get("title") as string })),
+      notificationChannels: channels.map((c) => ({
+        name: c.get("name") as string,
+        title: (c.get("title") as string) || (c.get("name") as string),
+        type: c.get("notificationType") as string,
+      })),
     };
   }
 
@@ -229,7 +261,10 @@ export class ApprovalService {
 
   // ---------------------------------------------------------------- submission
 
-  private isInitiator(actor: Actor, process: ProcessRow): boolean {
+  private isInitiator(
+    actor: { userId: UserId; roleNames: string[] },
+    process: ProcessRow,
+  ): boolean {
     const { userIds = [], roleNames = [] } = process.initiators ?? {};
     if (userIds.length === 0 && roleNames.length === 0) return true;
     return (
@@ -260,6 +295,54 @@ export class ApprovalService {
     actor: Actor,
     input: { processId: number; sourceKey: string | number; comment?: string },
   ) {
+    return this.submitFor(
+      { userId: actor.userId, roleNames: actor.roleNames, checks: actor },
+      input,
+    );
+  }
+
+  /**
+   * Submission by a workflow ("Submit for approval" node): the workflow, configured by
+   * an administrator, names the initiator. The process's initiator rules apply to that
+   * user; their record permissions are not checked (there is no request context to
+   * evaluate their role's data scope in). Locks, history and reviewers apply as usual.
+   */
+  async submitAsSystem(
+    initiatorId: UserId,
+    input: { processId: number; sourceKey: string | number; comment?: string },
+    transaction?: Transaction,
+  ) {
+    if (!/^\d+$/.test(initiatorId)) {
+      throw new ApprovalError("INVALID_INPUT", "The initiator must be a user id.");
+    }
+    const user = await this.db.getRepository("users").findOne({
+      filterByTk: initiatorId,
+      appends: ["roles"],
+      ...(transaction ? { transaction } : {}),
+    });
+    if (!user) throw new ApprovalError("INVALID_INPUT", "The initiator user does not exist.");
+    const roles = (user.get("roles") as Model[] | undefined) ?? [];
+    return this.submitFor(
+      {
+        userId: String(user.get("id")),
+        roleNames: roles.map((r) => r.get("name") as string),
+        checks: null,
+      },
+      input,
+      transaction,
+    );
+  }
+
+  /**
+   * Initiator rules always apply to `who`. `checks: null` skips the record visibility
+   * checks (trusted, server-side callers without a request context).
+   */
+  private async submitFor(
+    who: { userId: UserId; roleNames: string[]; checks: Actor | null },
+    input: { processId: number; sourceKey: string | number; comment?: string },
+    outer?: Transaction,
+  ) {
+    const actor = who.checks;
     return this.transaction(async (transaction) => {
       // Shared lock: a concurrent deletion waits, then sees this request and refuses.
       const processRow = await this.findProcess(input.processId, transaction, "share");
@@ -271,11 +354,18 @@ export class ApprovalService {
       if (!isSourceCollection(collection)) {
         throw new ApprovalError("INVALID_PROCESS", "The process collection no longer exists.");
       }
-      if (!this.isInitiator(actor, process)) {
-        throw new ApprovalError("NOT_ELIGIBLE", "You are not allowed to submit with this process.");
+      if (!this.isInitiator(who, process)) {
+        throw new ApprovalError(
+          "NOT_ELIGIBLE",
+          actor
+            ? "You are not allowed to submit with this process."
+            : "The initiator is not allowed to submit with this process.",
+        );
       }
       const pk = primaryKey(collection);
-      await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
+      if (actor) {
+        await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
+      }
 
       // Row lock on the source record: concurrent edits wait for this submission (and vice versa).
       const locked = await collection.model.findOne({
@@ -285,12 +375,14 @@ export class ApprovalService {
       });
       if (!locked) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
       // Again under the lock: an edit we waited for may have moved it out of the user's scope.
-      await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
+      if (actor) {
+        await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
+      }
       const sourceKey = String(locked.get(pk));
 
       const policy = submissionPolicy(
         await this.history(collection.name, sourceKey, transaction),
-        actor.userId,
+        who.userId,
         String(process.id),
       );
 
@@ -353,7 +445,7 @@ export class ApprovalService {
           itemsCollection,
           title,
           titleField: process.titleField,
-          initiatorId: actor.userId,
+          initiatorId: who.userId,
           status: "in_review",
           currentStep: 0,
           steps,
@@ -389,16 +481,33 @@ export class ApprovalService {
         {
           requestId,
           type: policy.kind === "resubmit" ? "resubmitted" : "submitted",
-          actorId: actor.userId,
+          actorId: who.userId,
           stepIndex: 0,
           comment: input.comment ?? null,
           data: policy.kind === "resubmit" ? { previousRequestId: policy.previousRequestId } : null,
         },
         { transaction },
       );
-      await this.store.syncTasks(requestId, state, transaction);
+      const changes = await this.store.syncTasks(requestId, state, transaction);
+      await this.effects?.emit(
+        {
+          request,
+          events: [
+            policy.kind === "resubmit"
+              ? {
+                  type: "resubmitted",
+                  data: { previousRequestId: Number(policy.previousRequestId) },
+                }
+              : { type: "submitted" },
+          ],
+          actorId: who.userId,
+          comment: input.comment ?? null,
+          changes,
+        },
+        transaction,
+      );
       return { id: requestId, status: "in_review" as const, version: 1 };
-    });
+    }, outer);
   }
 
   // ---------------------------------------------------------------- decisions
@@ -478,12 +587,22 @@ export class ApprovalService {
         itemIds,
         decision: input.decision,
       });
-      await this.store.persist(
+      const changes = await this.store.persist(
         request,
         state,
         transition,
         actor.userId,
         input.comment,
+        transaction,
+      );
+      await this.effects?.emit(
+        {
+          request,
+          events: fromEngine(transition.events),
+          actorId: actor.userId,
+          comment: input.comment ?? null,
+          changes,
+        },
         transaction,
       );
       return this.summary(request);
@@ -505,12 +624,22 @@ export class ApprovalService {
         transaction,
       );
       const transition = returnRequest(state, actor.userId);
-      await this.store.persist(
+      const changes = await this.store.persist(
         request,
         state,
         transition,
         actor.userId,
         input.comment,
+        transaction,
+      );
+      await this.effects?.emit(
+        {
+          request,
+          events: fromEngine(transition.events),
+          actorId: actor.userId,
+          comment: input.comment ?? null,
+          changes,
+        },
         transaction,
       );
       return this.summary(request);
@@ -526,12 +655,22 @@ export class ApprovalService {
         transaction,
       );
       const transition = withdrawRequest(state, actor.userId, request.get("initiatorId") as UserId);
-      await this.store.persist(
+      const changes = await this.store.persist(
         request,
         state,
         transition,
         actor.userId,
         input.comment,
+        transaction,
+      );
+      await this.effects?.emit(
+        {
+          request,
+          events: fromEngine(transition.events),
+          actorId: actor.userId,
+          comment: input.comment ?? null,
+          changes,
+        },
         transaction,
       );
       return this.summary(request);

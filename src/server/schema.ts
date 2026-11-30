@@ -160,6 +160,27 @@ export const COLLECTIONS: CollectionOptions[] = [
     // A record can be locked by one request only: this also blocks double submission.
     indexes: [{ fields: ["collectionName", "recordKey"], unique: true }, { fields: ["requestId"] }],
   },
+  {
+    ...base,
+    // Side effects (notifications, workflow events) written in the same transaction as
+    // the state change and delivered after commit, with retries.
+    name: "mhdApprovalOutbox",
+    fields: [
+      id,
+      { name: "requestId", type: "bigInt", allowNull: false },
+      // notify | workflow
+      { name: "kind", type: "string", allowNull: false },
+      { name: "event", type: "string", allowNull: false },
+      { name: "payload", type: "json", allowNull: false },
+      // pending | done | failed
+      { name: "status", type: "string", allowNull: false, defaultValue: "pending" },
+      { name: "attempts", type: "integer", allowNull: false, defaultValue: 0 },
+      // Not before this time: the next retry, or the end of a delivery lease.
+      { name: "availableAt", type: "date", allowNull: false },
+      { name: "lastError", type: "text" },
+    ],
+    indexes: [{ fields: ["status", "availableAt"] }, { fields: ["requestId"] }],
+  },
 ];
 
 export const INTERNAL_PREFIX = "mhdApproval";

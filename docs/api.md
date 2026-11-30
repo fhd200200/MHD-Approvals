@@ -89,3 +89,79 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step `agreement`: `all` (every reviewer must approve; one rejection rejects) or `any` (one approval passes; all must reject).
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
 - Steps and reviewers are frozen on each request at submission.
+
+`notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).
+
+## Notifications
+
+When a process has a `notificationChannel`, the plugin sends:
+
+| When                                    | To                                 | Title (English)                                                 |
+| --------------------------------------- | ---------------------------------- | --------------------------------------------------------------- |
+| A step starts (submission or next step) | The step's reviewers               | `Your approval is needed: <process> #<id>`                      |
+| The request completes                   | The initiator                      | `Approved` / `Partially approved` / `Rejected: <process> #<id>` |
+| A reviewer returns the request          | The initiator                      | `Returned to you: <process> #<id>`                              |
+| The initiator withdraws the request     | Reviewers whose task was cancelled | `Withdrawn: <process> #<id>`                                    |
+
+- The person who acted is never notified of their own action.
+- Messages name the process and the request number only. Record values (including the title field) are never copied into a notification, because a recipient's role may not allow reading them. The reviewer's comment is included for returns and completions.
+- The text is English or Arabic, following the application's default language.
+- The message has `title`, `content` and `options.url` (in-app channel) and `subject`, `contentType: "text"`, `text` (e-mail channel). The link is `/admin/mhd-approvals/requests/<id>`.
+
+## Delivery (outbox)
+
+Notifications and workflow events are written to an internal outbox **in the same transaction** as the approval change, then delivered after commit:
+
+- Nothing is sent for a change that rolls back, and nothing is lost if the server stops after the commit: every node looks for due rows every 30 seconds.
+- Each row is claimed with an atomic update and a 60-second lease, so two nodes never deliver the same row at the same time.
+- A failed delivery is retried with exponential backoff (5 s, 10 s, 20 s … up to 30 min), at most 8 attempts; the last error is kept on the row. Delivered rows are deleted after 30 days.
+- Delivery is at least once. Workflow executions carry the event key `mhd-approvals:<outboxId>`, and a row whose execution already exists is not triggered again.
+
+## Workflow
+
+With the **Workflow** plugin enabled, the plugin adds:
+
+### Trigger: Approval event (`mhd-approval-event`)
+
+Runs after an approval event is committed. Config:
+
+| Key          | Meaning                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| `processIds` | Process ids to listen to; empty or missing = all processes.                                                  |
+| `events`     | Any of `submitted`, `resubmitted`, `decided`, `advanced`, `returned`, `withdrawn`, `completed`; empty = all. |
+
+Trigger context (`{{$context.*}}`):
+
+```json
+{
+  "event": "completed",
+  "data": { "status": "approved" },
+  "actorId": "7",
+  "comment": null,
+  "request": {
+    "id": 12,
+    "processId": 3,
+    "processTitle": "Purchase order",
+    "mode": "items",
+    "sourceCollection": "orders",
+    "sourceKey": "42",
+    "title": "PO-0042",
+    "initiatorId": "5",
+    "status": "approved",
+    "currentStep": 1,
+    "version": 4,
+    "previousRequestId": null,
+    "notificationChannel": "approvals"
+  }
+}
+```
+
+`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`. To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
+
+### Node: Submit for approval (`mhd-approval-submit`)
+
+Config (variables allowed): `processId`, `sourceKey`, `initiatorId`, `comment?`.
+
+- The process's initiator rules (`initiators`) apply to `initiatorId`, through the user's id and roles; otherwise the job fails with `NOT_ELIGIBLE`. The initiator's permissions on the record are not checked, because a workflow has no request context in which to evaluate the role's data scope. Locks, the resubmission policy and reviewer resolution apply as usual.
+- In a synchronous workflow the node joins the workflow's transaction.
+- Result: `{ id, status, version }`. An approval error (for example `SUBMISSION_ACTIVE` or `RECORD_LOCKED`) fails the job, with `{ code, message }` as the job result.

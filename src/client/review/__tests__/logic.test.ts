@@ -110,7 +110,7 @@ describe("timeline", () => {
     expect(timeline(d).map((e) => [e.text, e.params, e.color, e.actor, e.comment])).toEqual([
       ["Submitted", {}, "blue", "Sara", "go"],
       [
-        "Approved {{count}} items at {{step}}",
+        "Items approved at {{step}}: {{count}}",
         { step: "Manager", count: 2 },
         "green",
         "Sara",

@@ -137,10 +137,22 @@ export const AR: Record<string, string> = {
   "Submitted again": "أُعيد الإرسال",
   "Approved at {{step}}": "اعتُمد في مرحلة {{step}}",
   "Rejected at {{step}}": "رُفض في مرحلة {{step}}",
-  "Approved {{count}} items at {{step}}": "اعتُمد {{count}} بند في مرحلة {{step}}",
-  "Rejected {{count}} items at {{step}}": "رُفض {{count}} بند في مرحلة {{step}}",
+  "Items approved at {{step}}: {{count}}": "البنود المعتمدة في مرحلة {{step}}: {{count}}",
+  "Items rejected at {{step}}: {{count}}": "البنود المرفوضة في مرحلة {{step}}: {{count}}",
   "Moved to {{step}}": "انتقل إلى مرحلة {{step}}",
   "Returned for changes": "أُعيد للتعديل",
+  "Approval status": "حالة الاعتماد",
+  "This request changed. It has been reloaded.": "تغيّر هذا الطلب، وتمت إعادة تحميله.",
+  "Approve selected": "اعتماد المحدد",
+  "Reject selected": "رفض المحدد",
+  "Select items first.": "حدّد البنود أولًا.",
+  "Use this action in a record's popup, on its items table.":
+    "استخدم هذا الإجراء داخل نافذة السجل، على جدول بنوده.",
+  "This record has no request in review.": "لا يوجد طلب قيد المراجعة لهذا السجل.",
+  "This request is decided on the whole record.": "هذا الطلب يُعتمد على السجل بالكامل.",
+  "None of the selected items is waiting for your decision.":
+    "لا يوجد بين البنود المحددة ما ينتظر قرارك.",
+  "Skipped, not waiting for your decision: {{count}}": "تم تخطي بنود لا تنتظر قرارك: {{count}}",
   "Enter a value.": "أدخل قيمة.",
 };
 

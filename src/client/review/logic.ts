@@ -77,10 +77,10 @@ function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key
         color: approve ? "green" : "red",
         text: approve
           ? items
-            ? "Approved {{count}} items at {{step}}"
+            ? "Items approved at {{step}}: {{count}}"
             : "Approved at {{step}}"
           : items
-            ? "Rejected {{count}} items at {{step}}"
+            ? "Items rejected at {{step}}: {{count}}"
             : "Rejected at {{step}}",
         params: { step: stepTitle(detail, e.stepIndex), ...(items ? { count } : {}) },
       };

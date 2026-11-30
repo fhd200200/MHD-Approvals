@@ -1,10 +1,19 @@
-import { ActionModel, ActionSceneEnum, BlockModel } from "@nocobase/client-v2";
-import { tExpr } from "@nocobase/flow-engine";
+import {
+  ActionModel,
+  ActionSceneEnum,
+  BlockModel,
+  TableCustomColumnModel,
+} from "@nocobase/client-v2";
+import { FlowsFloatContextMenu, tExpr, type MultiRecordResource } from "@nocobase/flow-engine";
 import React from "react";
 import { ApprovalsApi, type RequestClient } from "./api";
 import { Direction } from "./Direction";
 import { NS } from "./locale";
+import { BulkDecision } from "./review/BulkDecision";
 import { RequestTimeline } from "./review/RequestTimeline";
+import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
+import { StatusBatcher } from "./status/batcher";
+import { StatusCell } from "./status/StatusCell";
 import { ReviewActions } from "./review/ReviewActions";
 import { SubmitDialog } from "./submit/SubmitDialog";
 
@@ -82,7 +91,8 @@ SubmitForApprovalActionModel.registerFlow({
                 collectionName={collection.name}
                 sourceKey={sourceKey}
                 onCancel={() => void view.close()}
-                onSubmitted={() => {
+                onSubmitted={(requestId) => {
+                  notifyChanged(requestId);
                   ctx.message.success(ctx.t("Submitted for approval.", { ns: NS }));
                   void view.close();
                   void block?.resource?.refresh?.();
@@ -95,3 +105,115 @@ SubmitForApprovalActionModel.registerFlow({
     },
   },
 });
+
+let batcher: StatusBatcher | null = null;
+/** One status cache for every table; cleared before cells reload after an action. */
+function statusBatcher(client: RequestClient) {
+  if (!batcher) {
+    const api = new ApprovalsApi(client);
+    const created = new StatusBatcher((name, keys) => api.statuses(name, keys));
+    window.addEventListener(CHANGED_EVENT, () => created.clear());
+    batcher = created;
+  }
+  return batcher;
+}
+
+/** Table column: each row's latest approval status. */
+export class ApprovalStatusColumnModel extends TableCustomColumnModel {
+  getColumnProps() {
+    const collection = this.context.collection as
+      | { name: string; getFilterByTK: (r: unknown) => unknown }
+      | undefined;
+    const statuses = statusBatcher(this.context.api as RequestClient);
+    const title =
+      (this.props.title as string | undefined) ?? this.context.t("Approval status", { ns: NS });
+    return {
+      ...this.props,
+      title: (
+        <FlowsFloatContextMenu model={this} showBorder={false}>
+          {title}
+        </FlowsFloatContextMenu>
+      ),
+      render: (_value: unknown, record: Record<string, unknown>) => (
+        <StatusCell
+          batcher={statuses}
+          collectionName={collection?.name}
+          sourceKey={collection?.getFilterByTK(record) as string | number | undefined}
+        />
+      ),
+    };
+  }
+}
+ApprovalStatusColumnModel.define({ label: tExpr("Approval status", { ns: NS }) });
+
+/** Table action on a record's items: approve or reject the selected line items. */
+function bulkDecisionFlow(Model: typeof ActionModel, decision: "approve" | "reject") {
+  Model.registerFlow({
+    key: "mhdBulkDecision",
+    on: "click",
+    steps: {
+      open: {
+        async handler(ctx) {
+          const block = ctx.blockModel;
+          const resource = block?.resource as MultiRecordResource | undefined;
+          const rows = (resource?.getSelectedRows?.() ?? []) as Array<Record<string, unknown>>;
+          if (rows.length === 0) {
+            ctx.message.warning(ctx.t("Select items first.", { ns: NS }));
+            return;
+          }
+          const keys = rows.map((r) => String(block.collection.getFilterByTK(r)));
+          const parent = (ctx.view?.inputArgs ?? {}) as {
+            collectionName?: string;
+            filterByTk?: string | number;
+          };
+          const api = new ApprovalsApi(ctx.api as RequestClient);
+          ctx.viewer.dialog({
+            title: ctx.t(decision === "approve" ? "Approve selected" : "Reject selected", {
+              ns: NS,
+            }),
+            width: 520,
+            content: (view: { close: () => unknown }) => (
+              <Direction>
+                <BulkDecision
+                  api={api}
+                  decision={decision}
+                  collectionName={parent.collectionName}
+                  sourceKey={parent.filterByTk}
+                  selectedKeys={keys}
+                  onCancel={() => void view.close()}
+                  onDone={() => {
+                    ctx.message.success(ctx.t("Done.", { ns: NS }));
+                    void view.close();
+                    void resource?.refresh?.();
+                  }}
+                />
+              </Direction>
+            ),
+          });
+        },
+      },
+    },
+  });
+}
+
+export class ApproveSelectedActionModel extends ActionModel {
+  static scene = ActionSceneEnum.collection;
+  override defaultProps = {
+    type: "primary" as const,
+    title: tExpr("Approve selected", { ns: NS }),
+    icon: "CheckOutlined",
+  };
+}
+ApproveSelectedActionModel.define({ label: tExpr("Approve selected", { ns: NS }) });
+bulkDecisionFlow(ApproveSelectedActionModel as unknown as typeof ActionModel, "approve");
+
+export class RejectSelectedActionModel extends ActionModel {
+  static scene = ActionSceneEnum.collection;
+  override defaultProps = {
+    danger: true,
+    title: tExpr("Reject selected", { ns: NS }),
+    icon: "CloseOutlined",
+  };
+}
+RejectSelectedActionModel.define({ label: tExpr("Reject selected", { ns: NS }) });
+bulkDecisionFlow(RejectSelectedActionModel as unknown as typeof ActionModel, "reject");

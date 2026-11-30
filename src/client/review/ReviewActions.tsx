@@ -46,11 +46,14 @@ export function ActionDialog({
   count,
   onCancel,
   onConfirm,
+  onStale,
 }: {
   action: ReviewAction | null;
   count?: number;
   onCancel: () => void;
   onConfirm: (comment: string) => Promise<void>;
+  /** Called when the request changed since it was loaded; the dialog then closes. */
+  onStale?: () => void;
 }) {
   const { t } = useTranslation(NS);
   const [comment, setComment] = useState("");
@@ -82,7 +85,14 @@ export function ActionDialog({
           await onConfirm(comment);
           setComment("");
         } catch (e) {
-          setError(e as ApiError);
+          const err = e as ApiError;
+          if (err.code === "STALE_REQUEST") {
+            // Someone else acted first: show the current request, not the old version.
+            onStale?.();
+            close();
+            return;
+          }
+          setError(err);
         } finally {
           setBusy(false);
         }
@@ -177,6 +187,10 @@ export function ReviewActions({
             : undefined
         }
         onCancel={() => setAction(null)}
+        onStale={() => {
+          message.warning(t("This request changed. It has been reloaded."));
+          notifyChanged(detail.id);
+        }}
         onConfirm={async (comment) => {
           if (!action) return;
           await runAction(api, action, detail, comment, itemKeys);

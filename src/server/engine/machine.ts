@@ -1,0 +1,232 @@
+import { ApprovalError } from "./errors";
+import {
+  LIMITS,
+  type DecisionKind,
+  type EngineDecision,
+  type EngineEvent,
+  type EngineItem,
+  type EngineState,
+  type FrozenStep,
+  type Transition,
+  type UserId,
+} from "./types";
+
+/** Outcome of one item at one step, derived only from recorded decisions. */
+export type StepOutcome = "pending" | "approved" | "rejected";
+
+export function stepOutcome(
+  step: FrozenStep,
+  stepIndex: number,
+  itemId: string,
+  decisions: readonly EngineDecision[],
+): StepOutcome {
+  const reviewers = new Set(step.reviewerIds);
+  const votes = new Map<UserId, DecisionKind>();
+  for (const d of decisions) {
+    if (d.stepIndex === stepIndex && d.itemId === itemId && reviewers.has(d.reviewerId)) {
+      votes.set(d.reviewerId, d.decision);
+    }
+  }
+  const approvals = [...votes.values()].filter((v) => v === "approve").length;
+  const rejections = votes.size - approvals;
+  if (step.agreement === "all") {
+    if (rejections > 0) return "rejected";
+    return approvals === reviewers.size ? "approved" : "pending";
+  }
+  if (approvals > 0) return "approved";
+  return rejections === reviewers.size ? "rejected" : "pending";
+}
+
+/** Creates the initial state for a newly submitted request. */
+export function startRequest(steps: FrozenStep[], itemIds: string[]): EngineState {
+  if (itemIds.length === 0) throw new ApprovalError("NO_ITEMS", "The request has no items.");
+  if (itemIds.length > LIMITS.maxItems) {
+    throw new ApprovalError(
+      "TOO_MANY_ITEMS",
+      `A request can have at most ${LIMITS.maxItems} items.`,
+    );
+  }
+  if (new Set(itemIds).size !== itemIds.length) {
+    throw new ApprovalError("DUPLICATE_ITEM", "The request contains duplicate items.");
+  }
+  if (steps.length === 0) throw new ApprovalError("NO_MATCHING_STEPS", "The request has no steps.");
+  return {
+    status: "in_review",
+    currentStep: 0,
+    steps,
+    items: itemIds.map((id) => ({ id, status: "pending" })),
+    decisions: [],
+  };
+}
+
+function currentStepOf(state: EngineState): FrozenStep {
+  const step = state.steps[state.currentStep];
+  if (state.status !== "in_review" || !step) {
+    throw new ApprovalError("NOT_IN_REVIEW", "This request is no longer in review.");
+  }
+  return step;
+}
+
+export function isReviewer(state: EngineState, userId: UserId): boolean {
+  if (state.status !== "in_review") return false;
+  return state.steps[state.currentStep]?.reviewerIds.includes(userId) ?? false;
+}
+
+/** Items the user can still decide on at the current step. */
+export function decidableItems(state: EngineState, userId: UserId): string[] {
+  if (!isReviewer(state, userId)) return [];
+  const step = currentStepOf(state);
+  return state.items
+    .filter(
+      (item) =>
+        item.status === "pending" &&
+        stepOutcome(step, state.currentStep, item.id, state.decisions) === "pending" &&
+        !state.decisions.some(
+          (d) =>
+            d.stepIndex === state.currentStep && d.itemId === item.id && d.reviewerId === userId,
+        ),
+    )
+    .map((item) => item.id);
+}
+
+/** Reviewers of the current step who still have something to decide. */
+export function pendingReviewers(state: EngineState): UserId[] {
+  if (state.status !== "in_review") return [];
+  const step = currentStepOf(state);
+  return step.reviewerIds.filter((id) => decidableItems(state, id).length > 0);
+}
+
+function finalStatus(items: readonly EngineItem[]): "approved" | "partially_approved" | "rejected" {
+  const approved = items.filter((i) => i.status === "approved").length;
+  if (approved === items.length) return "approved";
+  if (approved === 0) return "rejected";
+  return "partially_approved";
+}
+
+/** Advances through steps whose pending items are all resolved; finalises at the end. */
+function settle(state: EngineState, events: EngineEvent[]): EngineState {
+  let next = state;
+  for (;;) {
+    const pending = next.items.filter((i) => i.status === "pending");
+    if (pending.length === 0) {
+      const status = finalStatus(next.items);
+      events.push({ type: "completed", status });
+      return { ...next, status };
+    }
+    const step = currentStepOf(next);
+    const outcomes = pending.map((i) => stepOutcome(step, next.currentStep, i.id, next.decisions));
+    if (outcomes.includes("pending")) return next;
+    // Every remaining item passed this step.
+    if (next.currentStep === next.steps.length - 1) {
+      const items = next.items.map((i) =>
+        i.status === "pending" ? { ...i, status: "approved" as const } : i,
+      );
+      const status = finalStatus(items);
+      events.push({ type: "completed", status });
+      return { ...next, items, status };
+    }
+    events.push({ type: "advanced", fromStep: next.currentStep, toStep: next.currentStep + 1 });
+    next = { ...next, currentStep: next.currentStep + 1 };
+  }
+}
+
+export interface DecisionInput {
+  reviewerId: UserId;
+  itemIds: string[];
+  decision: DecisionKind;
+}
+
+/**
+ * Records one reviewer's decision on one or more items at the current step.
+ * The whole call is rejected if any item is invalid — decisions are all-or-nothing.
+ */
+export function decide(state: EngineState, input: DecisionInput): Transition {
+  const step = currentStepOf(state);
+  if (!step.reviewerIds.includes(input.reviewerId)) {
+    throw new ApprovalError("NOT_A_REVIEWER", "You are not a reviewer of the current step.");
+  }
+  if (input.itemIds.length === 0) {
+    throw new ApprovalError("EMPTY_DECISION", "Select at least one item.");
+  }
+  if (new Set(input.itemIds).size !== input.itemIds.length) {
+    throw new ApprovalError("DUPLICATE_ITEM", "An item was selected more than once.");
+  }
+  const byId = new Map(state.items.map((i) => [i.id, i]));
+  for (const itemId of input.itemIds) {
+    const item = byId.get(itemId);
+    if (!item)
+      throw new ApprovalError("UNKNOWN_ITEM", "An item does not belong to this request.", {
+        itemId,
+      });
+    if (item.status !== "pending") {
+      throw new ApprovalError("ITEM_NOT_PENDING", "An item was already resolved.", { itemId });
+    }
+    if (
+      state.decisions.some(
+        (d) =>
+          d.stepIndex === state.currentStep &&
+          d.itemId === itemId &&
+          d.reviewerId === input.reviewerId,
+      )
+    ) {
+      throw new ApprovalError("ALREADY_DECIDED", "You already decided on an item.", { itemId });
+    }
+    if (stepOutcome(step, state.currentStep, itemId, state.decisions) !== "pending") {
+      throw new ApprovalError(
+        "ITEM_RESOLVED_AT_STEP",
+        "An item was already resolved at this step.",
+        {
+          itemId,
+        },
+      );
+    }
+  }
+
+  const added: EngineDecision[] = input.itemIds.map((itemId) => ({
+    itemId,
+    stepIndex: state.currentStep,
+    reviewerId: input.reviewerId,
+    decision: input.decision,
+  }));
+  const decisions = [...state.decisions, ...added];
+  const items = state.items.map((item) =>
+    input.itemIds.includes(item.id) &&
+    stepOutcome(step, state.currentStep, item.id, decisions) === "rejected"
+      ? { ...item, status: "rejected" as const }
+      : item,
+  );
+  const events: EngineEvent[] = [
+    {
+      type: "decided",
+      stepIndex: state.currentStep,
+      reviewerId: input.reviewerId,
+      itemIds: [...input.itemIds],
+      decision: input.decision,
+    },
+  ];
+  return { state: settle({ ...state, decisions, items }, events), events };
+}
+
+/** A current-step reviewer sends the whole request back to the initiator. */
+export function returnRequest(state: EngineState, reviewerId: UserId): Transition {
+  const step = currentStepOf(state);
+  if (!step.reviewerIds.includes(reviewerId)) {
+    throw new ApprovalError("NOT_A_REVIEWER", "Only a reviewer of the current step can return it.");
+  }
+  const events: EngineEvent[] = [{ type: "returned", stepIndex: state.currentStep, reviewerId }];
+  return { state: { ...state, status: "returned" }, events };
+}
+
+/** The initiator withdraws a request that is still in review. */
+export function withdrawRequest(
+  state: EngineState,
+  actorId: UserId,
+  initiatorId: UserId,
+): Transition {
+  currentStepOf(state);
+  if (actorId !== initiatorId) {
+    throw new ApprovalError("NOT_INITIATOR", "Only the submitter can withdraw this request.");
+  }
+  const events: EngineEvent[] = [{ type: "withdrawn", actorId }];
+  return { state: { ...state, status: "withdrawn" }, events };
+}

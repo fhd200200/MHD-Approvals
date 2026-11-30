@@ -1,0 +1,151 @@
+import { ApprovalError } from "./errors";
+import {
+  LIMITS,
+  type FrozenStep,
+  type StepCondition,
+  type StepDefinition,
+  type UserId,
+} from "./types";
+
+type Data = Record<string, unknown>;
+
+/** Reads a dot path; arrays along the path are flattened. */
+export function readPath(record: unknown, path: string): unknown {
+  let values: unknown[] = [record];
+  for (const part of path.split(".")) {
+    const next: unknown[] = [];
+    for (const value of values) {
+      if (value === null || value === undefined) continue;
+      const items = Array.isArray(value) ? value : [value];
+      for (const item of items) {
+        if (item !== null && typeof item === "object" && part in item) {
+          next.push((item as Data)[part]);
+        }
+      }
+    }
+    values = next;
+  }
+  if (values.length === 0) return undefined;
+  if (values.length === 1 && !Array.isArray(values[0])) return values[0];
+  return values.flat();
+}
+
+function isEmpty(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+function numeric(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+/** Compares numerically when both sides are numeric, otherwise as strings. */
+function compare(left: unknown, right: unknown): number | undefined {
+  if (isEmpty(left) || isEmpty(right)) return undefined;
+  const a = numeric(left);
+  const b = numeric(right);
+  if (a !== undefined && b !== undefined) return a === b ? 0 : a < b ? -1 : 1;
+  if (typeof left === "object" || typeof right === "object") return undefined;
+  const x = String(left);
+  const y = String(right);
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
+export function matchesCondition(record: unknown, condition: StepCondition): boolean {
+  const actual = readPath(record, condition.field);
+  const expected = condition.value;
+  switch (condition.operator) {
+    case "empty":
+      return isEmpty(actual);
+    case "notEmpty":
+      return !isEmpty(actual);
+    case "in":
+    case "notIn": {
+      const list = Array.isArray(expected) ? expected : [expected];
+      const found = list.some((candidate) => compare(actual, candidate) === 0);
+      return condition.operator === "in" ? found : !found;
+    }
+    case "ne":
+      return compare(actual, expected) !== 0;
+    default: {
+      const result = compare(actual, expected);
+      if (result === undefined) return false;
+      if (condition.operator === "eq") return result === 0;
+      if (condition.operator === "gt") return result > 0;
+      if (condition.operator === "gte") return result >= 0;
+      if (condition.operator === "lt") return result < 0;
+      return result <= 0;
+    }
+  }
+}
+
+/** Normalises a field value (id, `{ id }` object, or a list of those) to user ids. */
+export function userIdsFrom(value: unknown): UserId[] {
+  const values = Array.isArray(value) ? value : [value];
+  const ids: UserId[] = [];
+  for (const entry of values) {
+    if (typeof entry === "string" || typeof entry === "number") {
+      if (String(entry) !== "") ids.push(String(entry));
+    } else if (entry !== null && typeof entry === "object" && "id" in entry) {
+      const id = (entry as { id: unknown }).id;
+      if (typeof id === "string" || typeof id === "number") ids.push(String(id));
+    }
+  }
+  return ids;
+}
+
+/**
+ * Resolves the configured steps against the submitted record and freezes them.
+ * No matching step, or a matching step without reviewers, is an error — never an
+ * automatic approval.
+ */
+export function resolveSteps(definitions: StepDefinition[], record: unknown): FrozenStep[] {
+  if (definitions.length > LIMITS.maxSteps) {
+    throw new ApprovalError(
+      "TOO_MANY_STEPS",
+      `A process can have at most ${LIMITS.maxSteps} steps.`,
+    );
+  }
+  const steps: FrozenStep[] = [];
+  for (const definition of definitions) {
+    const applies = (definition.conditions ?? []).every((c) => matchesCondition(record, c));
+    if (!applies) continue;
+    const ids = new Set<UserId>(userIdsFrom(definition.reviewerIds ?? []));
+    if (definition.reviewerField) {
+      for (const id of userIdsFrom(readPath(record, definition.reviewerField))) ids.add(id);
+    }
+    if (ids.size === 0) {
+      throw new ApprovalError(
+        "NO_REVIEWERS",
+        `Step "${definition.title}" has no reviewers for this record.`,
+        { stepId: definition.id },
+      );
+    }
+    if (ids.size > LIMITS.maxReviewersPerStep) {
+      throw new ApprovalError(
+        "TOO_MANY_REVIEWERS",
+        `Step "${definition.title}" has more than ${LIMITS.maxReviewersPerStep} reviewers.`,
+        { stepId: definition.id },
+      );
+    }
+    steps.push({
+      id: definition.id,
+      title: definition.title,
+      agreement: definition.agreement,
+      reviewerIds: [...ids],
+    });
+  }
+  if (steps.length === 0) {
+    throw new ApprovalError("NO_MATCHING_STEPS", "No approval step applies to this record.");
+  }
+  return steps;
+}

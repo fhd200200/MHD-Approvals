@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Project skeleton: TypeScript strict, ESLint, Prettier, Vitest, CI.
+- Server plugin for NocoBase 2.x: internal collections, the `mhdApprovals` resource (submit, decide, return, withdraw, get, list, eligibility, statuses, and process administration), strict input validation, and `configure` / `listAll` ACL snippets.
+- Record locking: records and their items cannot be edited, deleted, re-parented or extended through NocoBase while in review, and after approval when the process keeps the lock.
+- Lists apply the reader's source permissions and data scope before counting and paginating; titles are masked when the title field is not readable.
+- Guards check existing rows targeted by `bulkCreate` with `updateOnDuplicate`; step conditions cannot go through to-many associations.
+- Submissions recheck record visibility after acquiring the row lock, and hold a shared lock on their process so it cannot be deleted mid-submission.
+- The plugin's transactions use READ COMMITTED on every dialect, so a submission that waited for a row lock reads the committed values.
+- Audit snapshots are filtered by the reader's field permissions and item data scope.
+- Lock checks read the lock table directly on every node, with a locking (current) read inside transactions so MySQL REPEATABLE READ snapshots cannot hide a newly committed lock; writes to process-bound collections require a transaction (`TRANSACTION_REQUIRED`).
+- Concurrency safety: database row locks, request versions, and unique indexes for locks and decisions (no global mutex).
+- Integration tests on PostgreSQL 16 and MySQL 8.4 with the NocoBase test server, including permissions, data scopes, and concurrent submissions and decisions.
+- Pure approval engine: step resolution with conditions and field reviewers, All/Any agreement, line-item and whole-record decisions, return, withdraw, and the resubmission policy. Unit and property-based tests.

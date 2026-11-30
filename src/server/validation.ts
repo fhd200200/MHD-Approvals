@@ -1,0 +1,143 @@
+import { z } from "zod";
+import { ApprovalError, LIMITS } from "./engine";
+
+const name = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "Invalid name");
+const path = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}(\.[A-Za-z_][A-Za-z0-9_]{0,63}){0,3}$/, "Invalid field path");
+const key = z.union([z.string().trim().min(1).max(100), z.number().int().safe()]);
+const title = z.string().trim().min(1).max(200);
+const comment = z.string().trim().max(LIMITS.maxCommentLength);
+const recordId = z.coerce.number().int().positive();
+
+const condition = z.object({
+  field: path,
+  operator: z.enum(["eq", "ne", "gt", "gte", "lt", "lte", "in", "notIn", "empty", "notEmpty"]),
+  value: z
+    .union([
+      z.string().max(500),
+      z.number(),
+      z.boolean(),
+      z.null(),
+      z.array(z.union([z.string().max(500), z.number()])).max(100),
+    ])
+    .optional(),
+});
+
+const step = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  title: z.string().trim().min(1).max(100),
+  agreement: z.enum(["all", "any"]),
+  reviewerIds: z.array(key).max(LIMITS.maxReviewersPerStep).default([]),
+  reviewerField: path.optional(),
+  conditions: z.array(condition).max(10).default([]),
+});
+
+export const processInput = z
+  .object({
+    title,
+    description: z.string().max(2000).optional(),
+    collectionName: name,
+    mode: z.enum(["record", "items"]),
+    itemsField: name.optional(),
+    titleField: name,
+    initiators: z
+      .object({
+        userIds: z.array(key).max(500).default([]),
+        roleNames: z.array(z.string().max(100)).max(50).default([]),
+      })
+      .default({ userIds: [], roleNames: [] }),
+    steps: z.array(step).min(1).max(LIMITS.maxSteps),
+    lockAfterApproval: z.boolean().default(true),
+    notificationChannel: z.string().max(100).optional(),
+    enabled: z.boolean().default(true),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.mode === "items" && !value.itemsField) {
+      ctx.addIssue({ code: "custom", path: ["itemsField"], message: "Choose the items field." });
+    }
+    const ids = value.steps.map((s) => s.id);
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "Step ids must be unique." });
+    }
+    value.steps.forEach((s, i) => {
+      if (s.reviewerIds.length === 0 && !s.reviewerField) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", i],
+          message: "Choose reviewers or a reviewer field.",
+        });
+      }
+    });
+  });
+export type ProcessInput = z.infer<typeof processInput>;
+
+export const saveProcessInput = z
+  .object({ id: recordId.optional(), values: processInput })
+  .strict();
+export const idInput = z.object({ id: recordId }).strict();
+export const setEnabledInput = z.object({ id: recordId, enabled: z.boolean() }).strict();
+
+export const submitInput = z
+  .object({ processId: recordId, sourceKey: key, comment: comment.optional() })
+  .strict();
+
+export const decideInput = z
+  .object({
+    requestId: recordId,
+    version: z.number().int().positive(),
+    decision: z.enum(["approve", "reject"]),
+    itemKeys: z.array(key).min(1).max(LIMITS.maxItems).optional(),
+    comment: comment.optional(),
+  })
+  .strict();
+
+export const transitionInput = z
+  .object({
+    requestId: recordId,
+    version: z.number().int().positive(),
+    comment: comment.optional(),
+  })
+  .strict();
+
+export const getInput = z.object({ requestId: recordId }).strict();
+
+export const listInput = z
+  .object({
+    view: z.enum(["pending", "mine", "involved", "all"]).default("pending"),
+    status: z
+      .array(
+        z.enum([
+          "in_review",
+          "approved",
+          "partially_approved",
+          "rejected",
+          "returned",
+          "withdrawn",
+        ]),
+      )
+      .max(6)
+      .optional(),
+    processId: recordId.optional(),
+    page: z.number().int().min(1).max(10_000).default(1),
+    pageSize: z.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+
+export const eligibilityInput = z.object({ collectionName: name, sourceKey: key }).strict();
+
+export const statusesInput = z
+  .object({ collectionName: name, sourceKeys: z.array(key).min(1).max(200) })
+  .strict();
+
+/** Parses input or throws a 400 that names the first offending field. */
+export function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
+  const result = schema.safeParse(input);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+  throw new ApprovalError("INVALID_INPUT", `${where}${issue?.message ?? "Invalid input."}`, {
+    issues: result.error.issues.slice(0, 10).map((i) => ({ path: i.path, message: i.message })),
+  });
+}

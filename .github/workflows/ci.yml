@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   check:
+    name: Lint, types, unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,4 +27,44 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run coverage
-      - run: npm audit --audit-level=high
+      # Only runtime dependencies ship with the plugin; NocoBase itself is a dev/peer dependency.
+      - run: npm audit --omit=dev --audit-level=high
+
+  integration:
+    name: Integration (${{ matrix.db }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgres, mysql]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nocobase
+          POSTGRES_PASSWORD: nocobase
+          POSTGRES_DB: mhd_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nocobase" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Start MySQL
+        if: matrix.db == 'mysql'
+        run: |
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=nocobase -e MYSQL_DATABASE=mhd_test \
+            mysql:8.4 --mysql-native-password=ON
+          for i in $(seq 1 60); do docker exec mysql mysqladmin ping -uroot -pnocobase --silent && break; sleep 2; done
+          sleep 3
+          docker exec mysql mysql -uroot -pnocobase -e \
+            "CREATE USER 'nocobase'@'%' IDENTIFIED WITH mysql_native_password BY 'nocobase'; GRANT ALL ON *.* TO 'nocobase'@'%';"
+      - run: npm ci
+      - name: Run integration tests
+        run: npm run test:integration
+        env:
+          DB_DIALECT: ${{ matrix.db }}
+          DB_PORT: ${{ matrix.db == 'mysql' && '3306' || '5432' }}

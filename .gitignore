@@ -7,3 +7,5 @@ storage/
 .env.*
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+.env.test
+!.env.test.example

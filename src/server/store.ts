@@ -1,0 +1,272 @@
+import type { Database, Model, Transaction } from "@nocobase/database";
+import { Op, UniqueConstraintError } from "@nocobase/database";
+import {
+  ApprovalError,
+  TERMINAL_STATUSES,
+  pendingReviewers,
+  type EngineEvent,
+  type EngineState,
+  type FrozenStep,
+  type RequestStatus,
+  type Transition,
+  type UserId,
+} from "./engine";
+
+/**
+ * Row-level persistence of the approval state. Every function takes the caller's
+ * transaction; nothing here checks permissions.
+ */
+export class ApprovalStore {
+  constructor(private readonly db: Database) {}
+
+  model(name: string) {
+    return this.db.getModel(name);
+  }
+
+  /** Loads a request row and takes a row lock that serialises all writers of this request. */
+  async lockRequest(id: number, transaction: Transaction): Promise<Model> {
+    const row = await this.model("mhdApprovalRequests").findOne({
+      where: { id },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!row) throw new ApprovalError("NOT_FOUND", "Approval request not found.");
+    return row;
+  }
+
+  async loadState(request: Model, transaction?: Transaction): Promise<EngineState> {
+    const requestId = request.get("id");
+    const [items, decisions] = await Promise.all([
+      this.model("mhdApprovalItems").findAll({
+        where: { requestId },
+        order: [["id", "ASC"]],
+        ...(transaction ? { transaction } : {}),
+      }),
+      this.model("mhdApprovalDecisions").findAll({
+        where: { requestId },
+        order: [["id", "ASC"]],
+        ...(transaction ? { transaction } : {}),
+      }),
+    ]);
+    return {
+      status: request.get("status") as RequestStatus,
+      currentStep: request.get("currentStep") as number,
+      steps: request.get("steps") as FrozenStep[],
+      items: items.map((i) => ({
+        id: i.get("itemKey") as string,
+        status: i.get("status") as never,
+      })),
+      decisions: decisions.map((d) => ({
+        itemId: d.get("itemKey") as string,
+        stepIndex: d.get("stepIndex") as number,
+        reviewerId: d.get("userId") as string,
+        decision: d.get("decision") as never,
+      })),
+    };
+  }
+
+  /** Writes the difference between `before` and the transition's resulting state. */
+  async persist(
+    request: Model,
+    before: EngineState,
+    transition: Transition,
+    actorId: UserId,
+    comment: string | undefined,
+    transaction: Transaction,
+  ): Promise<void> {
+    const after = transition.state;
+    const requestId = request.get("id") as number;
+
+    const added = after.decisions.slice(before.decisions.length);
+    if (added.length > 0) {
+      try {
+        await this.model("mhdApprovalDecisions").bulkCreate(
+          added.map((d) => ({
+            requestId,
+            stepIndex: d.stepIndex,
+            itemKey: d.itemId,
+            userId: d.reviewerId,
+            decision: d.decision,
+            comment: comment ?? null,
+          })),
+          { transaction },
+        );
+      } catch (error) {
+        if (error instanceof UniqueConstraintError) {
+          throw new ApprovalError("ALREADY_DECIDED", "This decision was already recorded.");
+        }
+        throw error;
+      }
+    }
+
+    const previous = new Map(before.items.map((i) => [i.id, i.status]));
+    for (const status of ["approved", "rejected"] as const) {
+      const keys = after.items
+        .filter((i) => i.status === status && previous.get(i.id) !== status)
+        .map((i) => i.id);
+      if (keys.length > 0) {
+        await this.model("mhdApprovalItems").update(
+          { status },
+          { where: { requestId, itemKey: { [Op.in]: keys } }, transaction },
+        );
+      }
+    }
+
+    const terminal = TERMINAL_STATUSES.includes(after.status);
+    await request.update(
+      {
+        status: after.status,
+        currentStep: after.currentStep,
+        version: (request.get("version") as number) + 1,
+        ...(terminal ? { completedAt: new Date() } : {}),
+      },
+      { transaction },
+    );
+
+    await this.addEvents(requestId, transition.events, actorId, comment, transaction);
+    await this.syncTasks(requestId, after, transaction);
+    if (terminal) await this.releaseLocks(request, after.status, transaction);
+  }
+
+  async addEvents(
+    requestId: number,
+    events: EngineEvent[],
+    actorId: UserId,
+    comment: string | undefined,
+    transaction: Transaction,
+  ): Promise<void> {
+    const rows = events.map((event) => {
+      switch (event.type) {
+        case "decided":
+          return {
+            type: "decided",
+            actorId,
+            stepIndex: event.stepIndex,
+            comment: comment ?? null,
+            data: { decision: event.decision, itemKeys: event.itemIds },
+          };
+        case "advanced":
+          return { type: "advanced", stepIndex: event.toStep, data: { fromStep: event.fromStep } };
+        case "completed":
+          return { type: "completed", data: { status: event.status } };
+        case "returned":
+          return {
+            type: "returned",
+            actorId,
+            stepIndex: event.stepIndex,
+            comment: comment ?? null,
+          };
+        case "withdrawn":
+          return { type: "withdrawn", actorId, comment: comment ?? null };
+      }
+    });
+    if (rows.length > 0) {
+      await this.model("mhdApprovalEvents").bulkCreate(
+        rows.map((row) => ({ requestId, ...row })),
+        { transaction },
+      );
+    }
+  }
+
+  /** Makes the pending tasks match the reviewers who can still act at the current step. */
+  async syncTasks(requestId: number, state: EngineState, transaction: Transaction): Promise<void> {
+    const Tasks = this.model("mhdApprovalTasks");
+    const wanted = new Set(state.status === "in_review" ? pendingReviewers(state) : []);
+    const pending = await Tasks.findAll({ where: { requestId, status: "pending" }, transaction });
+    for (const task of pending) {
+      const stepIndex = task.get("stepIndex") as number;
+      const userId = task.get("userId") as string;
+      if (stepIndex === state.currentStep && wanted.has(userId)) continue;
+      const acted = state.decisions.some(
+        (d) => d.stepIndex === stepIndex && d.reviewerId === userId,
+      );
+      await task.update({ status: acted ? "done" : "cancelled" }, { transaction });
+    }
+    if (wanted.size === 0) return;
+    const existing = await Tasks.findAll({
+      where: { requestId, stepIndex: state.currentStep },
+      attributes: ["userId"],
+      transaction,
+    });
+    const have = new Set(existing.map((t) => t.get("userId") as string));
+    const missing = [...wanted].filter((userId) => !have.has(userId));
+    if (missing.length > 0) {
+      await Tasks.bulkCreate(
+        missing.map((userId) => ({
+          requestId,
+          stepIndex: state.currentStep,
+          userId,
+          status: "pending",
+        })),
+        { transaction },
+      );
+    }
+  }
+
+  async createLocks(
+    requestId: number,
+    locks: Array<{ collectionName: string; recordKey: string }>,
+    transaction: Transaction,
+  ): Promise<void> {
+    try {
+      await this.model("mhdApprovalLocks").bulkCreate(
+        locks.map((lock) => ({ ...lock, requestId })),
+        { transaction },
+      );
+    } catch (error) {
+      if (error instanceof UniqueConstraintError) {
+        throw new ApprovalError(
+          "RECORD_LOCKED",
+          "This record or one of its items is already locked by another approval request.",
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Approved requests keep their locks when the process asks for it; others release them. */
+  async releaseLocks(
+    request: Model,
+    status: RequestStatus,
+    transaction: Transaction,
+  ): Promise<void> {
+    const keep =
+      (status === "approved" || status === "partially_approved") &&
+      request.get("lockAfterApproval") === true;
+    if (keep) return;
+    await this.model("mhdApprovalLocks").destroy({
+      where: { requestId: request.get("id") },
+      transaction,
+    });
+  }
+
+  async lockedKeys(
+    collectionName: string,
+    keys: string[],
+    transaction?: Transaction,
+  ): Promise<Map<string, number>> {
+    if (keys.length === 0) return new Map();
+    const rows = await this.model("mhdApprovalLocks").findAll({
+      where: { collectionName, recordKey: { [Op.in]: keys } },
+      attributes: ["recordKey", "requestId"],
+      ...(transaction ? { transaction } : {}),
+    });
+    return new Map(rows.map((r) => [r.get("recordKey") as string, Number(r.get("requestId"))]));
+  }
+
+  /** Display names for user ids — nickname or username, never e-mail. */
+  async userNames(ids: Iterable<string>): Promise<Map<string, string>> {
+    const unique = [...new Set(ids)].filter((id) => /^\d+$/.test(id));
+    if (unique.length === 0) return new Map();
+    const rows = await this.db.getModel("users").findAll({
+      where: { id: { [Op.in]: unique } },
+      attributes: ["id", "nickname", "username"],
+    });
+    return new Map(
+      rows.map((u) => [
+        String(u.get("id")),
+        (u.get("nickname") as string) || (u.get("username") as string) || `#${u.get("id")}`,
+      ]),
+    );
+  }
+}

@@ -16,7 +16,19 @@ export type ApprovalErrorCode =
   | "ITEM_RESOLVED_AT_STEP"
   | "SUBMISSION_ACTIVE"
   | "ALREADY_APPROVED"
-  | "RESUBMIT_NOT_ALLOWED";
+  | "RESUBMIT_NOT_ALLOWED"
+  // Server-layer codes
+  | "INVALID_INPUT"
+  | "INVALID_PROCESS"
+  | "NOT_FOUND"
+  | "FORBIDDEN"
+  | "SOURCE_FORBIDDEN"
+  | "NOT_ELIGIBLE"
+  | "PROCESS_DISABLED"
+  | "PROCESS_IN_USE"
+  | "STALE_REQUEST"
+  | "RECORD_LOCKED"
+  | "COMMENT_REQUIRED";
 
 const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
   NO_MATCHING_STEPS: 422,
@@ -37,6 +49,17 @@ const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
   SUBMISSION_ACTIVE: 409,
   ALREADY_APPROVED: 409,
   RESUBMIT_NOT_ALLOWED: 403,
+  INVALID_INPUT: 400,
+  INVALID_PROCESS: 422,
+  NOT_FOUND: 404,
+  FORBIDDEN: 403,
+  SOURCE_FORBIDDEN: 403,
+  NOT_ELIGIBLE: 403,
+  PROCESS_DISABLED: 409,
+  PROCESS_IN_USE: 409,
+  STALE_REQUEST: 409,
+  RECORD_LOCKED: 423,
+  COMMENT_REQUIRED: 400,
 };
 
 /** A rule violation with a stable machine code and a message safe to show the user. */
@@ -44,6 +67,8 @@ export class ApprovalError extends Error {
   readonly code: ApprovalErrorCode;
   readonly status: number;
   readonly details?: Record<string, unknown>;
+  /** Lets Koa and the NocoBase error handler show the message instead of a generic 500. */
+  readonly expose = true;
 
   constructor(code: ApprovalErrorCode, message: string, details?: Record<string, unknown>) {
     super(message);

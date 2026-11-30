@@ -108,7 +108,7 @@ src/client-v2/
 - **القفل:** hooks على create/update/destroy/bulk + تغيير FK البند + إضافة بند جديد للطلب؛ الكتابة بدون transaction على collection مصدر مقفولة تترفض.
 - **حقول حساسة:** password/token وحقول hidden ممنوع تتحفظ في الـ snapshot أو تظهر في الإشعارات.
 - **Audit:** كل حدث في `mhdApprovalEvents` بالـ actor والوقت والـ IP (اختياري).
-- **Rate-limit/idempotency:** `Idempotency-Key` في submit/decide لمنع الضغط المزدوج.
+- **منع التنفيذ المزدوج:** كل action بياخد `version` الطلب، والضغط المزدوج أو الطلب القديم بيترفض بـ 409 (اتنفذ بدل `Idempotency-Key`). الإرسال المزدوج بيمنعه الـ unique index على الأقفال.
 - **مراجعة أمنية** قبل كل إصدار (`/security-review`) + `npm audit` في CI + Dependabot.
 - اختبارات أمنية صريحة: مستخدم مش reviewer يحاول decide، reviewer مرحلة 2 يحاول في مرحلة 1، تعديل سجل مقفول عبر API، قراءة طلب بدون صلاحية على السجل، crafted payloads.
 

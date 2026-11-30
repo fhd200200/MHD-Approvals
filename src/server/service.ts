@@ -1,0 +1,756 @@
+import type { Database, Model, Transaction } from "@nocobase/database";
+import { Op } from "@nocobase/database";
+import {
+  hasCapability,
+  requireCapability,
+  requireVisibleRecord,
+  visibleKeys,
+  type Actor,
+} from "./access";
+import {
+  ApprovalError,
+  RECORD_ITEM_ID,
+  decidableItems,
+  decide,
+  isReviewer,
+  resolveSteps,
+  returnRequest,
+  startRequest,
+  stepOutcome,
+  submissionPolicy,
+  withdrawRequest,
+  type EngineState,
+  type FrozenStep,
+  type HistoryEntry,
+  type RequestStatus,
+  type StepDefinition,
+  type UserId,
+} from "./engine";
+import {
+  appendsFor,
+  bindingOf,
+  isAssociation,
+  isSensitive,
+  isSourceCollection,
+  primaryKey,
+  snapshotOf,
+  validateProcess,
+} from "./metadata";
+import { ApprovalStore } from "./store";
+import type { ProcessInput } from "./validation";
+
+type Data = Record<string, unknown>;
+
+interface ProcessRow {
+  id: number;
+  title: string;
+  description?: string | null;
+  collectionName: string;
+  mode: "record" | "items";
+  itemsField?: string | null;
+  titleField: string;
+  initiators: { userIds: Array<string | number>; roleNames: string[] };
+  steps: StepDefinition[];
+  lockAfterApproval: boolean;
+  notificationChannel?: string | null;
+  enabled: boolean;
+  revision: number;
+}
+
+const plain = (row: Model) => row.get({ plain: true }) as Data;
+
+export class ApprovalService {
+  readonly store: ApprovalStore;
+  /** Called after a process is created, changed or deleted (lock bindings depend on it). */
+  onProcessesChanged: () => Promise<void> = async () => {};
+
+  constructor(private readonly db: Database) {
+    this.store = new ApprovalStore(db);
+  }
+
+  private transaction<T>(fn: (t: Transaction) => Promise<T>): Promise<T> {
+    return this.db.sequelize.transaction(fn);
+  }
+
+  // ---------------------------------------------------------------- processes
+
+  async listProcesses(actor: Actor) {
+    requireCapability(actor, "configure");
+    const rows = await this.store.model("mhdApprovalProcesses").findAll({ order: [["id", "ASC"]] });
+    return rows.map(plain);
+  }
+
+  async getProcess(actor: Actor, id: number) {
+    requireCapability(actor, "configure");
+    return plain(await this.findProcess(id));
+  }
+
+  async saveProcess(actor: Actor, id: number | undefined, values: ProcessInput) {
+    requireCapability(actor, "configure");
+    validateProcess(this.db, values);
+    const Processes = this.store.model("mhdApprovalProcesses");
+    const row = await this.transaction(async (transaction) => {
+      if (id === undefined) return Processes.create({ ...values, revision: 1 }, { transaction });
+      const existing = await Processes.findOne({
+        where: { id },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!existing) throw new ApprovalError("NOT_FOUND", "Approval process not found.");
+      const inUse = await this.store
+        .model("mhdApprovalRequests")
+        .count({ where: { processId: id }, transaction });
+      if (
+        inUse > 0 &&
+        (existing.get("collectionName") !== values.collectionName ||
+          existing.get("mode") !== values.mode ||
+          (existing.get("itemsField") ?? undefined) !== values.itemsField)
+      ) {
+        throw new ApprovalError(
+          "PROCESS_IN_USE",
+          "The collection and approval mode cannot change after requests exist. Create a new process instead.",
+        );
+      }
+      return existing.update(
+        { ...values, revision: (existing.get("revision") as number) + 1 },
+        { transaction },
+      );
+    });
+    await this.onProcessesChanged();
+    return plain(row);
+  }
+
+  async setProcessEnabled(actor: Actor, id: number, enabled: boolean) {
+    requireCapability(actor, "configure");
+    const row = await this.findProcess(id);
+    await row.update({ enabled });
+    return plain(row);
+  }
+
+  async deleteProcess(actor: Actor, id: number) {
+    requireCapability(actor, "configure");
+    await this.transaction(async (transaction) => {
+      const used = await this.store
+        .model("mhdApprovalRequests")
+        .count({ where: { processId: id }, transaction });
+      if (used > 0) {
+        throw new ApprovalError(
+          "PROCESS_IN_USE",
+          "This process has requests and cannot be deleted. Disable it instead.",
+        );
+      }
+      const deleted = await this.store
+        .model("mhdApprovalProcesses")
+        .destroy({ where: { id }, transaction });
+      if (deleted === 0) throw new ApprovalError("NOT_FOUND", "Approval process not found.");
+    });
+    await this.onProcessesChanged();
+    return { id };
+  }
+
+  /** Collections, fields, users and roles for the process editor. */
+  async metadata(actor: Actor) {
+    requireCapability(actor, "configure");
+    const collections = [...this.db.collections.values()].filter(isSourceCollection).map((c) => ({
+      name: c.name,
+      title: (c.options.title as string | undefined) ?? c.name,
+      fields: [...c.fields.values()]
+        .filter((f) => !isSensitive(f))
+        .map((f) => ({
+          name: f.name,
+          type: f.type,
+          interface: (f.options.interface as string | undefined) ?? null,
+          title: ((f.options.uiSchema as Data | undefined)?.title as string | undefined) ?? f.name,
+          target: isAssociation(f) ? (f.target as string) : null,
+        })),
+    }));
+    const [users, roles] = await Promise.all([
+      this.db.getModel("users").findAll({
+        attributes: ["id", "nickname", "username"],
+        order: [["id", "ASC"]],
+        limit: 1000,
+      }),
+      this.db.getModel("roles").findAll({ attributes: ["name", "title"] }),
+    ]);
+    return {
+      collections,
+      users: users.map((u) => ({
+        id: String(u.get("id")),
+        name: (u.get("nickname") as string) || (u.get("username") as string),
+      })),
+      roles: roles
+        .filter((r) => r.get("name") !== "anonymous")
+        .map((r) => ({ name: r.get("name") as string, title: r.get("title") as string })),
+    };
+  }
+
+  /** Every process's lock binding — used by the record-lock guards. */
+  async bindings() {
+    const rows = await this.store.model("mhdApprovalProcesses").findAll();
+    return rows
+      .map((row) => plain(row) as unknown as ProcessRow)
+      .filter((p) => this.db.getCollection(p.collectionName))
+      .map((p) => bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined }));
+  }
+
+  private async findProcess(id: number, transaction?: Transaction): Promise<Model> {
+    const row = await this.store
+      .model("mhdApprovalProcesses")
+      .findOne({ where: { id }, ...(transaction ? { transaction } : {}) });
+    if (!row) throw new ApprovalError("NOT_FOUND", "Approval process not found.");
+    return row;
+  }
+
+  // ---------------------------------------------------------------- submission
+
+  private isInitiator(actor: Actor, process: ProcessRow): boolean {
+    const { userIds = [], roleNames = [] } = process.initiators ?? {};
+    if (userIds.length === 0 && roleNames.length === 0) return true;
+    return (
+      userIds.map(String).includes(actor.userId) ||
+      actor.roleNames.some((role) => roleNames.includes(role))
+    );
+  }
+
+  private async history(collectionName: string, sourceKey: string, transaction?: Transaction) {
+    const rows = await this.store.model("mhdApprovalRequests").findAll({
+      where: { sourceCollection: collectionName, sourceKey },
+      attributes: ["id", "processId", "initiatorId", "status"],
+      order: [["id", "ASC"]],
+      ...(transaction ? { transaction } : {}),
+    });
+    return rows.map(
+      (r): HistoryEntry => ({
+        id: String(r.get("id")),
+        processId: String(r.get("processId")),
+        initiatorId: r.get("initiatorId") as string,
+        status: r.get("status") as RequestStatus,
+        sequence: Number(r.get("id")),
+      }),
+    );
+  }
+
+  async submit(
+    actor: Actor,
+    input: { processId: number; sourceKey: string | number; comment?: string },
+  ) {
+    return this.transaction(async (transaction) => {
+      const processRow = await this.findProcess(input.processId, transaction);
+      const process = plain(processRow) as unknown as ProcessRow;
+      if (!process.enabled) {
+        throw new ApprovalError("PROCESS_DISABLED", "This approval process is disabled.");
+      }
+      const collection = this.db.getCollection(process.collectionName);
+      if (!isSourceCollection(collection)) {
+        throw new ApprovalError("INVALID_PROCESS", "The process collection no longer exists.");
+      }
+      if (!this.isInitiator(actor, process)) {
+        throw new ApprovalError("NOT_ELIGIBLE", "You are not allowed to submit with this process.");
+      }
+      const pk = primaryKey(collection);
+      await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
+
+      // Row lock on the source record: concurrent edits wait for this submission (and vice versa).
+      const locked = await collection.model.findOne({
+        where: { [pk]: input.sourceKey },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!locked) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
+      const sourceKey = String(locked.get(pk));
+
+      const policy = submissionPolicy(
+        await this.history(collection.name, sourceKey, transaction),
+        actor.userId,
+        String(process.id),
+      );
+
+      const paths = process.steps.flatMap((s) => [
+        ...(s.reviewerField ? [s.reviewerField] : []),
+        ...(s.conditions ?? []).map((c) => c.field),
+      ]);
+      const appends = appendsFor(this.db, collection.name, paths);
+      const record = await this.db.getRepository(collection.name).findOne({
+        filterByTk: sourceKey,
+        ...(appends.length ? { appends } : {}),
+        transaction,
+      });
+      if (!record) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
+      const data = record.toJSON() as Data;
+      const steps: FrozenStep[] = resolveSteps(process.steps, data);
+
+      let itemKeys = [RECORD_ITEM_ID];
+      let itemsCollection: string | null = null;
+      let itemSnapshots: Data[] = [];
+      const binding = bindingOf(this.db, {
+        ...process,
+        itemsField: process.itemsField ?? undefined,
+      });
+      if (process.mode === "items") {
+        if (!binding.items)
+          throw new ApprovalError("INVALID_PROCESS", "The items field no longer exists.");
+        itemsCollection = binding.items.collectionName;
+        const target = this.db.getCollection(itemsCollection);
+        const itemPk = primaryKey(target);
+        const items = await target.model.findAll({
+          where: { [binding.items.foreignKey]: locked.get(binding.items.sourceKey) as string },
+          order: [[itemPk, "ASC"]],
+          transaction,
+        });
+        itemKeys = items.map((i) => String(i.get(itemPk)));
+        itemSnapshots = items.map((i) => snapshotOf(target, i.toJSON() as Data));
+      }
+      const state = startRequest(steps, itemKeys);
+
+      const title = String(data[process.titleField] ?? `#${sourceKey}`).slice(0, 200);
+      const request = await this.store.model("mhdApprovalRequests").create(
+        {
+          processId: process.id,
+          processRevision: process.revision,
+          processTitle: process.title,
+          mode: process.mode,
+          sourceCollection: collection.name,
+          sourceKey,
+          itemsCollection,
+          title,
+          initiatorId: actor.userId,
+          status: "in_review",
+          currentStep: 0,
+          steps,
+          version: 1,
+          previousRequestId: policy.kind === "resubmit" ? Number(policy.previousRequestId) : null,
+          lockAfterApproval: process.lockAfterApproval,
+          notificationChannel: process.notificationChannel ?? null,
+          snapshot: { record: snapshotOf(collection, data), items: itemSnapshots },
+        },
+        { transaction },
+      );
+      const requestId = request.get("id") as number;
+
+      await this.store.model("mhdApprovalItems").bulkCreate(
+        itemKeys.map((itemKey) => ({ requestId, itemKey, status: "pending" })),
+        { transaction },
+      );
+      await this.store.createLocks(
+        requestId,
+        [
+          { collectionName: collection.name, recordKey: sourceKey },
+          ...(itemsCollection
+            ? itemKeys.map((recordKey) => ({
+                collectionName: itemsCollection as string,
+                recordKey,
+              }))
+            : []),
+        ],
+        transaction,
+      );
+      await this.store.model("mhdApprovalEvents").create(
+        {
+          requestId,
+          type: policy.kind === "resubmit" ? "resubmitted" : "submitted",
+          actorId: actor.userId,
+          stepIndex: 0,
+          comment: input.comment ?? null,
+          data: policy.kind === "resubmit" ? { previousRequestId: policy.previousRequestId } : null,
+        },
+        { transaction },
+      );
+      await this.store.syncTasks(requestId, state, transaction);
+      return { id: requestId, status: "in_review" as const, version: 1 };
+    });
+  }
+
+  // ---------------------------------------------------------------- decisions
+
+  private canRead(actor: Actor, request: Model, taskUserIds: Set<string>): boolean {
+    return (
+      request.get("initiatorId") === actor.userId ||
+      taskUserIds.has(actor.userId) ||
+      hasCapability(actor, "listAll")
+    );
+  }
+
+  private async taskUsers(requestId: number, transaction?: Transaction): Promise<Set<string>> {
+    const rows = await this.store.model("mhdApprovalTasks").findAll({
+      where: { requestId },
+      attributes: ["userId"],
+      ...(transaction ? { transaction } : {}),
+    });
+    return new Set(rows.map((r) => r.get("userId") as string));
+  }
+
+  /** Shared prologue: lock, authorise, check the version, load the engine state. */
+  private async open(actor: Actor, requestId: number, version: number, transaction: Transaction) {
+    const request = await this.store.lockRequest(requestId, transaction);
+    if (!this.canRead(actor, request, await this.taskUsers(requestId, transaction))) {
+      // Same answer as a missing request: do not reveal that it exists.
+      throw new ApprovalError("NOT_FOUND", "Approval request not found.");
+    }
+    await requireVisibleRecord(
+      actor,
+      this.db,
+      request.get("sourceCollection") as string,
+      request.get("sourceKey") as string,
+      transaction,
+    );
+    if (request.get("version") !== version) {
+      throw new ApprovalError(
+        "STALE_REQUEST",
+        "This request changed since you opened it. Reload and try again.",
+      );
+    }
+    return { request, state: await this.store.loadState(request, transaction) };
+  }
+
+  async decide(
+    actor: Actor,
+    input: {
+      requestId: number;
+      version: number;
+      decision: "approve" | "reject";
+      itemKeys?: Array<string | number>;
+      comment?: string;
+    },
+  ) {
+    if (input.decision === "reject" && !input.comment) {
+      throw new ApprovalError("COMMENT_REQUIRED", "Enter a reason for the rejection.");
+    }
+    return this.transaction(async (transaction) => {
+      const { request, state } = await this.open(
+        actor,
+        input.requestId,
+        input.version,
+        transaction,
+      );
+      let itemIds: string[];
+      if (request.get("mode") === "record") {
+        if (input.itemKeys) {
+          throw new ApprovalError("INVALID_INPUT", "Whole-record requests take no item keys.");
+        }
+        itemIds = [RECORD_ITEM_ID];
+      } else {
+        if (!input.itemKeys) throw new ApprovalError("EMPTY_DECISION", "Select at least one item.");
+        itemIds = input.itemKeys.map(String);
+      }
+      const transition = decide(state, {
+        reviewerId: actor.userId,
+        itemIds,
+        decision: input.decision,
+      });
+      await this.store.persist(
+        request,
+        state,
+        transition,
+        actor.userId,
+        input.comment,
+        transaction,
+      );
+      return this.summary(request);
+    });
+  }
+
+  async returnToInitiator(
+    actor: Actor,
+    input: { requestId: number; version: number; comment?: string },
+  ) {
+    if (!input.comment) {
+      throw new ApprovalError("COMMENT_REQUIRED", "Explain what needs to change.");
+    }
+    return this.transaction(async (transaction) => {
+      const { request, state } = await this.open(
+        actor,
+        input.requestId,
+        input.version,
+        transaction,
+      );
+      const transition = returnRequest(state, actor.userId);
+      await this.store.persist(
+        request,
+        state,
+        transition,
+        actor.userId,
+        input.comment,
+        transaction,
+      );
+      return this.summary(request);
+    });
+  }
+
+  async withdraw(actor: Actor, input: { requestId: number; version: number; comment?: string }) {
+    return this.transaction(async (transaction) => {
+      const { request, state } = await this.open(
+        actor,
+        input.requestId,
+        input.version,
+        transaction,
+      );
+      const transition = withdrawRequest(state, actor.userId, request.get("initiatorId") as UserId);
+      await this.store.persist(
+        request,
+        state,
+        transition,
+        actor.userId,
+        input.comment,
+        transaction,
+      );
+      return this.summary(request);
+    });
+  }
+
+  private summary(request: Model) {
+    return {
+      id: request.get("id") as number,
+      status: request.get("status") as RequestStatus,
+      version: request.get("version") as number,
+    };
+  }
+
+  // ---------------------------------------------------------------- reading
+
+  async get(actor: Actor, requestId: number) {
+    const request = await this.store
+      .model("mhdApprovalRequests")
+      .findOne({ where: { id: requestId } });
+    if (!request) throw new ApprovalError("NOT_FOUND", "Approval request not found.");
+    const tasks = await this.store
+      .model("mhdApprovalTasks")
+      .findAll({ where: { requestId }, order: [["id", "ASC"]] });
+    const taskUsers = new Set(tasks.map((t) => t.get("userId") as string));
+    if (!this.canRead(actor, request, taskUsers)) {
+      throw new ApprovalError("NOT_FOUND", "Approval request not found.");
+    }
+    const sourceCollection = request.get("sourceCollection") as string;
+    const sourceKey = request.get("sourceKey") as string;
+    await requireVisibleRecord(actor, this.db, sourceCollection, sourceKey);
+
+    const state = await this.store.loadState(request);
+    const [decisions, events] = await Promise.all([
+      this.store
+        .model("mhdApprovalDecisions")
+        .findAll({ where: { requestId }, order: [["id", "ASC"]] }),
+      this.store
+        .model("mhdApprovalEvents")
+        .findAll({ where: { requestId }, order: [["id", "ASC"]] }),
+    ]);
+    const initiatorId = request.get("initiatorId") as string;
+    const names = await this.store.userNames([
+      initiatorId,
+      ...state.steps.flatMap((s) => s.reviewerIds),
+      ...events.map((e) => e.get("actorId") as string).filter(Boolean),
+    ]);
+    const user = (id: string | null | undefined) =>
+      id ? { id, name: names.get(id) ?? `#${id}` } : null;
+
+    return {
+      id: request.get("id"),
+      processId: request.get("processId"),
+      processTitle: request.get("processTitle"),
+      mode: request.get("mode"),
+      sourceCollection,
+      sourceKey,
+      itemsCollection: request.get("itemsCollection"),
+      title: request.get("title"),
+      status: state.status,
+      version: request.get("version"),
+      currentStep: state.currentStep,
+      initiator: user(initiatorId),
+      previousRequestId: request.get("previousRequestId"),
+      createdAt: request.get("createdAt"),
+      completedAt: request.get("completedAt"),
+      steps: state.steps.map((step, index) => ({
+        id: step.id,
+        title: step.title,
+        agreement: step.agreement,
+        reviewers: step.reviewerIds.map((id) => ({
+          ...user(id),
+          task: (tasks
+            .find((t) => t.get("stepIndex") === index && t.get("userId") === id)
+            ?.get("status") ?? null) as string | null,
+        })),
+      })),
+      items: state.items.map((item) => ({
+        key: item.id,
+        status: item.status,
+        steps: state.steps.map((step, index) => stepOutcome(step, index, item.id, state.decisions)),
+      })),
+      decisions: decisions.map((d) => ({
+        stepIndex: d.get("stepIndex"),
+        itemKey: d.get("itemKey"),
+        user: user(d.get("userId") as string),
+        decision: d.get("decision"),
+        comment: d.get("comment"),
+        createdAt: d.get("createdAt"),
+      })),
+      events: events.map((e) => ({
+        type: e.get("type"),
+        actor: user(e.get("actorId") as string | null),
+        stepIndex: e.get("stepIndex"),
+        comment: e.get("comment"),
+        data: e.get("data"),
+        createdAt: e.get("createdAt"),
+      })),
+      snapshot: request.get("snapshot"),
+      permissions: await this.permissions(actor, request, state),
+    };
+  }
+
+  /** What the actor may do next — the client renders buttons from this, never its own rules. */
+  private async permissions(actor: Actor, request: Model, state: EngineState) {
+    const isInitiator = request.get("initiatorId") === actor.userId;
+    let canResubmit = false;
+    if (isInitiator && ["returned", "rejected", "withdrawn"].includes(state.status)) {
+      try {
+        const process = await this.findProcess(request.get("processId") as number);
+        const policy = submissionPolicy(
+          await this.history(
+            request.get("sourceCollection") as string,
+            request.get("sourceKey") as string,
+          ),
+          actor.userId,
+          String(request.get("processId")),
+        );
+        canResubmit =
+          process.get("enabled") === true &&
+          policy.kind === "resubmit" &&
+          policy.previousRequestId === String(request.get("id"));
+      } catch (error) {
+        if (!(error instanceof ApprovalError)) throw error;
+      }
+    }
+    return {
+      decidableItemKeys: decidableItems(state, actor.userId),
+      canReturn: isReviewer(state, actor.userId),
+      canWithdraw: isInitiator && state.status === "in_review",
+      canResubmit,
+    };
+  }
+
+  async list(
+    actor: Actor,
+    input: {
+      view: "pending" | "mine" | "involved" | "all";
+      status?: RequestStatus[];
+      processId?: number;
+      page: number;
+      pageSize: number;
+    },
+  ) {
+    const filter: Data[] = [];
+    if (input.view === "pending") {
+      filter.push({ "tasks.userId": actor.userId, "tasks.status": "pending" });
+    } else if (input.view === "mine") {
+      filter.push({ initiatorId: actor.userId });
+    } else if (input.view === "involved") {
+      filter.push({ "tasks.userId": actor.userId });
+    } else {
+      requireCapability(actor, "listAll");
+    }
+    if (input.status) filter.push({ status: { $in: input.status } });
+    if (input.processId) filter.push({ processId: input.processId });
+
+    const [rows, count] = await this.db.getRepository("mhdApprovalRequests").findAndCount({
+      filter: { $and: filter },
+      fields: [
+        "id",
+        "processId",
+        "processTitle",
+        "mode",
+        "sourceCollection",
+        "sourceKey",
+        "title",
+        "status",
+        "currentStep",
+        "steps",
+        "initiatorId",
+        "version",
+        "createdAt",
+        "updatedAt",
+        "completedAt",
+      ],
+      sort: ["-id"],
+      limit: input.pageSize,
+      offset: (input.page - 1) * input.pageSize,
+    });
+    const names = await this.store.userNames(rows.map((r) => r.get("initiatorId") as string));
+    return {
+      rows: rows.map((r) => {
+        const steps = r.get("steps") as FrozenStep[];
+        const current = r.get("currentStep") as number;
+        return {
+          id: r.get("id"),
+          processId: r.get("processId"),
+          processTitle: r.get("processTitle"),
+          mode: r.get("mode"),
+          sourceCollection: r.get("sourceCollection"),
+          sourceKey: r.get("sourceKey"),
+          title: r.get("title"),
+          status: r.get("status"),
+          currentStepTitle:
+            r.get("status") === "in_review" ? (steps[current]?.title ?? null) : null,
+          initiator: {
+            id: r.get("initiatorId"),
+            name: names.get(r.get("initiatorId") as string) ?? `#${r.get("initiatorId")}`,
+          },
+          version: r.get("version"),
+          createdAt: r.get("createdAt"),
+          updatedAt: r.get("updatedAt"),
+          completedAt: r.get("completedAt"),
+        };
+      }),
+      count,
+      page: input.page,
+      pageSize: input.pageSize,
+    };
+  }
+
+  /** Which processes the actor can use for this record, and its current approval state. */
+  async eligibility(actor: Actor, input: { collectionName: string; sourceKey: string | number }) {
+    await requireVisibleRecord(actor, this.db, input.collectionName, input.sourceKey);
+    const sourceKey = String(input.sourceKey);
+    const history = await this.history(input.collectionName, sourceKey);
+    const latest = history.at(-1);
+    const processes = await this.store.model("mhdApprovalProcesses").findAll({
+      where: { collectionName: input.collectionName, enabled: true },
+      order: [["id", "ASC"]],
+    });
+    return {
+      latest: latest ? { id: Number(latest.id), status: latest.status } : null,
+      processes: processes.map((row) => {
+        const process = plain(row) as unknown as ProcessRow;
+        if (!this.isInitiator(actor, process)) {
+          return { id: process.id, title: process.title, canSubmit: false, reason: "NOT_ELIGIBLE" };
+        }
+        try {
+          submissionPolicy(history, actor.userId, String(process.id));
+          return { id: process.id, title: process.title, canSubmit: true, reason: null };
+        } catch (error) {
+          if (!(error instanceof ApprovalError)) throw error;
+          return { id: process.id, title: process.title, canSubmit: false, reason: error.code };
+        }
+      }),
+    };
+  }
+
+  /** Latest approval status per record, for badges. Records the actor cannot view are omitted. */
+  async statuses(
+    actor: Actor,
+    input: { collectionName: string; sourceKeys: Array<string | number> },
+  ) {
+    const visible = await visibleKeys(actor, this.db, input.collectionName, input.sourceKeys);
+    if (visible.size === 0) return {};
+    const rows = await this.store.model("mhdApprovalRequests").findAll({
+      where: { sourceCollection: input.collectionName, sourceKey: { [Op.in]: [...visible] } },
+      attributes: ["id", "sourceKey", "status"],
+      order: [["id", "DESC"]],
+    });
+    const result: Record<string, { requestId: number; status: RequestStatus }> = {};
+    for (const row of rows) {
+      const key = row.get("sourceKey") as string;
+      result[key] ??= {
+        requestId: Number(row.get("id")),
+        status: row.get("status") as RequestStatus,
+      };
+    }
+    return result;
+  }
+}

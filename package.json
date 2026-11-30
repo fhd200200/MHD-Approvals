@@ -28,7 +28,9 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "test:integration": "vitest run -c vitest.integration.config.mts",
+    "test:mysql": "DB_DIALECT=mysql DB_PORT=3306 vitest run -c vitest.integration.config.mts"
   },
   "nocobase": {
     "supportedVersions": [
@@ -41,13 +43,42 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@nocobase/acl": "^2.2.53",
+    "@nocobase/actions": "^2.2.53",
+    "@nocobase/database": "^2.2.53",
+    "@nocobase/plugin-acl": "^2.2.53",
+    "@nocobase/plugin-auth": "^2.2.53",
+    "@nocobase/plugin-data-source-main": "^2.2.53",
+    "@nocobase/plugin-data-source-manager": "^2.2.53",
+    "@nocobase/plugin-error-handler": "^2.2.53",
+    "@nocobase/plugin-field-sort": "^2.2.53",
+    "@nocobase/plugin-notification-manager": "^2.2.53",
+    "@nocobase/plugin-system-settings": "^2.2.53",
+    "@nocobase/plugin-ui-schema-storage": "^2.2.53",
+    "@nocobase/plugin-users": "^2.2.53",
+    "@nocobase/plugin-workflow": "^2.2.53",
+    "@nocobase/server": "^2.2.53",
+    "@nocobase/test": "^2.2.53",
+    "@nocobase/utils": "^2.2.53",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
     "fast-check": "^4.1.0",
+    "mysql2": "^3.26.0",
+    "pg": "^8.23.1",
+    "portfinder": "^1.0.38",
     "prettier": "3.6.2",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.35.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "xlsx": "npm:xlsx@0.18.5"
+  },
+  "peerDependencies": {
+    "@nocobase/actions": ">=2.2.0 <3",
+    "@nocobase/acl": ">=2.2.0 <3",
+    "@nocobase/database": ">=2.2.0 <3",
+    "@nocobase/server": ">=2.2.0 <3"
   }
 }

@@ -14,7 +14,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/__tests__/**"],
+    files: ["**/__tests__/**", "**/__integration__/**"],
     rules: { "@typescript-eslint/no-non-null-assertion": "off" },
   },
 );

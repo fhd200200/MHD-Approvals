@@ -1,0 +1,164 @@
+import type { CollectionOptions } from "@nocobase/database";
+
+/**
+ * Internal collections. They are defined directly on the database (not through the
+ * Collection Manager), so they never appear in the UI, and the plugin blocks their
+ * generic REST resources: all access goes through the `mhdApprovals` actions.
+ */
+const id = { name: "id", type: "bigInt", autoIncrement: true, primaryKey: true, allowNull: false };
+const base = { autoGenId: false, timestamps: true, dumpRules: { group: "log" as const } };
+
+export const COLLECTIONS: CollectionOptions[] = [
+  {
+    ...base,
+    name: "mhdApprovalProcesses",
+    dumpRules: "required",
+    fields: [
+      id,
+      { name: "title", type: "string", allowNull: false },
+      { name: "description", type: "text" },
+      { name: "collectionName", type: "string", allowNull: false },
+      { name: "mode", type: "string", allowNull: false },
+      { name: "itemsField", type: "string" },
+      { name: "titleField", type: "string", allowNull: false },
+      { name: "initiators", type: "json", allowNull: false, defaultValue: {} },
+      { name: "steps", type: "json", allowNull: false, defaultValue: [] },
+      { name: "lockAfterApproval", type: "boolean", allowNull: false, defaultValue: true },
+      { name: "notificationChannel", type: "string" },
+      { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
+      { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
+    ],
+    indexes: [{ fields: ["collectionName"] }],
+  },
+  {
+    ...base,
+    name: "mhdApprovalRequests",
+    fields: [
+      id,
+      { name: "processId", type: "bigInt", allowNull: false },
+      { name: "processRevision", type: "integer", allowNull: false },
+      { name: "processTitle", type: "string", allowNull: false },
+      { name: "mode", type: "string", allowNull: false },
+      { name: "sourceCollection", type: "string", allowNull: false },
+      { name: "sourceKey", type: "string", allowNull: false },
+      { name: "itemsCollection", type: "string" },
+      { name: "title", type: "string", allowNull: false },
+      { name: "initiatorId", type: "string", allowNull: false },
+      { name: "status", type: "string", allowNull: false },
+      { name: "currentStep", type: "integer", allowNull: false, defaultValue: 0 },
+      { name: "steps", type: "json", allowNull: false },
+      { name: "version", type: "integer", allowNull: false, defaultValue: 1 },
+      { name: "previousRequestId", type: "bigInt", unique: true },
+      { name: "lockAfterApproval", type: "boolean", allowNull: false, defaultValue: true },
+      { name: "notificationChannel", type: "string" },
+      { name: "snapshot", type: "json" },
+      { name: "completedAt", type: "date" },
+      {
+        name: "items",
+        type: "hasMany",
+        target: "mhdApprovalItems",
+        foreignKey: "requestId",
+        onDelete: "CASCADE",
+      },
+      {
+        name: "tasks",
+        type: "hasMany",
+        target: "mhdApprovalTasks",
+        foreignKey: "requestId",
+        onDelete: "CASCADE",
+      },
+      {
+        name: "decisions",
+        type: "hasMany",
+        target: "mhdApprovalDecisions",
+        foreignKey: "requestId",
+        onDelete: "CASCADE",
+      },
+      {
+        name: "events",
+        type: "hasMany",
+        target: "mhdApprovalEvents",
+        foreignKey: "requestId",
+        onDelete: "CASCADE",
+      },
+    ],
+    indexes: [
+      { fields: ["sourceCollection", "sourceKey"] },
+      { fields: ["initiatorId", "status"] },
+      { fields: ["status"] },
+      { fields: ["processId"] },
+    ],
+  },
+  {
+    ...base,
+    name: "mhdApprovalItems",
+    fields: [
+      id,
+      { name: "requestId", type: "bigInt", allowNull: false },
+      { name: "itemKey", type: "string", allowNull: false },
+      { name: "title", type: "string" },
+      { name: "status", type: "string", allowNull: false },
+    ],
+    indexes: [{ fields: ["requestId", "itemKey"], unique: true }],
+  },
+  {
+    ...base,
+    name: "mhdApprovalTasks",
+    fields: [
+      id,
+      { name: "requestId", type: "bigInt", allowNull: false },
+      { name: "stepIndex", type: "integer", allowNull: false },
+      { name: "userId", type: "string", allowNull: false },
+      // pending | done | cancelled
+      { name: "status", type: "string", allowNull: false },
+    ],
+    indexes: [
+      { fields: ["requestId", "stepIndex", "userId"], unique: true },
+      { fields: ["userId", "status"] },
+    ],
+  },
+  {
+    ...base,
+    name: "mhdApprovalDecisions",
+    fields: [
+      id,
+      { name: "requestId", type: "bigInt", allowNull: false },
+      { name: "stepIndex", type: "integer", allowNull: false },
+      { name: "itemKey", type: "string", allowNull: false },
+      { name: "userId", type: "string", allowNull: false },
+      { name: "decision", type: "string", allowNull: false },
+      { name: "comment", type: "text" },
+    ],
+    // One decision per reviewer, item and step — enforced by the database.
+    indexes: [{ fields: ["requestId", "stepIndex", "itemKey", "userId"], unique: true }],
+  },
+  {
+    ...base,
+    name: "mhdApprovalEvents",
+    fields: [
+      id,
+      { name: "requestId", type: "bigInt", allowNull: false },
+      { name: "type", type: "string", allowNull: false },
+      { name: "actorId", type: "string" },
+      { name: "stepIndex", type: "integer" },
+      { name: "comment", type: "text" },
+      { name: "data", type: "json" },
+    ],
+    indexes: [{ fields: ["requestId"] }],
+  },
+  {
+    ...base,
+    name: "mhdApprovalLocks",
+    fields: [
+      id,
+      { name: "collectionName", type: "string", allowNull: false },
+      { name: "recordKey", type: "string", allowNull: false },
+      { name: "requestId", type: "bigInt", allowNull: false },
+    ],
+    // A record can be locked by one request only: this also blocks double submission.
+    indexes: [{ fields: ["collectionName", "recordKey"], unique: true }, { fields: ["requestId"] }],
+  },
+];
+
+export const INTERNAL_PREFIX = "mhdApproval";
+export const RESOURCE = "mhdApprovals";

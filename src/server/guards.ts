@@ -113,9 +113,12 @@ export class LockGuards {
     const name = options.model?.name;
     if (!name || !options.model || !this.watched(name)) return;
     await this.requireTransaction(name, options.transaction);
+    // Current read with row locks: exactly the rows the bulk write is about to change.
     const rows = await options.model.findAll({
       where: options.where,
-      ...(options.transaction ? { transaction: options.transaction } : {}),
+      ...(options.transaction
+        ? { transaction: options.transaction, lock: options.transaction.LOCK.UPDATE }
+        : {}),
     });
     await this.check(name, rows, options.transaction);
     // An update can also move items to another (possibly locked) parent.

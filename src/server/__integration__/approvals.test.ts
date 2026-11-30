@@ -364,6 +364,30 @@ describe("lock enforcement details", () => {
     await w.app.db.getRepository("orders").update({ filterByTk: order.id, values: { total: 9 } });
   });
 
+  it("sees a lock committed after the writer's transaction took its snapshot", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-snapshot-race",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    await expect(
+      w.app.db.sequelize.transaction(async (transaction) => {
+        // Under MySQL REPEATABLE READ this first read fixes the transaction's snapshot.
+        await w.app.db.getModel("orders").findOne({ where: { id: order.id }, transaction });
+        const submitted = await call(alice, "submit", {
+          processId: lineProcessId,
+          sourceKey: order.id,
+        });
+        expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+        await w.app.db
+          .getRepository("orders")
+          .update({ filterByTk: order.id, values: { total: 2 }, transaction });
+      }),
+    ).rejects.toThrow(/locked by approval request/);
+  });
+
   it("enforces locks without relying on any cached process list", async () => {
     const collections = w.app.db.getRepository("collections");
     await collections.create({

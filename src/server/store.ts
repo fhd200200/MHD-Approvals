@@ -249,7 +249,9 @@ export class ApprovalStore {
     const rows = await this.model("mhdApprovalLocks").findAll({
       where: { collectionName, recordKey: { [Op.in]: keys } },
       attributes: ["recordKey", "requestId"],
-      ...(transaction ? { transaction } : {}),
+      // A locking read is a "current read": under MySQL REPEATABLE READ a plain SELECT
+      // would use the transaction's older snapshot and miss a lock committed since.
+      ...(transaction ? { transaction, lock: transaction.LOCK.SHARE } : {}),
     });
     return new Map(rows.map((r) => [r.get("recordKey") as string, Number(r.get("requestId"))]));
   }

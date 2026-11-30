@@ -1,5 +1,6 @@
 import type { Model } from "@nocobase/database";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Outbox } from "../outbox";
 import type MhdApprovalsServer from "../plugin";
 import { INSTRUCTION_TYPE, TRIGGER_TYPE } from "../workflow";
 import { call, createOrder, createWorld, idOf, type World } from "./helpers";
@@ -233,6 +234,45 @@ describe("notifications", () => {
     await row!.reload();
     expect(row!.get("status")).toBe("done");
     expect(row!.get("attempts")).toBe(2);
+  });
+
+  it("keeps the lease while a slow delivery runs, so another node does not deliver it too", async () => {
+    // The plugin's own outbox must not take this row.
+    await plugin.outbox.stop();
+    try {
+      const calls: number[] = [];
+      const logger = { warn: () => {}, error: () => {} };
+      const slow = async (entry: { id: number }) => {
+        calls.push(entry.id);
+        await new Promise((r) => setTimeout(r, 1_000));
+        return { status: "done" as const };
+      };
+      const nodeA = new Outbox(w.app.db, logger, { leaseMs: 300 });
+      const nodeB = new Outbox(w.app.db, logger, { leaseMs: 300 });
+      nodeA.handle("notify", slow);
+      nodeB.handle("notify", slow);
+      const row = await w.app.db.getModel("mhdApprovalOutbox").create({
+        requestId: 0,
+        kind: "notify",
+        event: "test",
+        payload: {},
+        status: "pending",
+        attempts: 0,
+        availableAt: new Date(Date.now() - 1000),
+      });
+      const first = nodeA.flush();
+      // Node B looks several times while node A is still delivering, past the lease.
+      for (let i = 0; i < 4; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        await nodeB.flush();
+      }
+      await first;
+      expect(calls).toEqual([row.get("id")]);
+      await row.reload();
+      expect(row.get("status")).toBe("done");
+    } finally {
+      plugin.outbox.start();
+    }
   });
 
   it("delivers each row once when two passes race", async () => {

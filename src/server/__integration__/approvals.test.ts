@@ -497,6 +497,66 @@ describe("submission rules and security", () => {
     expect(view.items).toHaveLength(2);
   });
 
+  it("rechecks visibility after waiting for an edit that moves the record out of scope", async () => {
+    const carol = await w.as("carol");
+    const order = await createOrder(carol, {
+      code: "PO-transfer",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const db = w.app.db;
+    const transfer = await db.sequelize.transaction();
+    await db
+      .getModel("orders")
+      .update(
+        { createdById: w.users.bob.get("id") },
+        { where: { id: order.id }, transaction: transfer },
+      );
+    const pending = call(carol, "submit", { processId: lineProcessId, sourceKey: order.id });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await transfer.commit();
+    const res = await pending;
+    expect(res.status).toBe(403);
+    const requests = await db.getModel("mhdApprovalRequests").count({
+      where: { sourceCollection: "orders", sourceKey: String(order.id) },
+    });
+    expect(requests).toBe(0);
+  });
+
+  it("does not delete a process while a submission on it is in flight", async () => {
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: { ...lineProcess(w), title: "Short-lived" },
+    });
+    const processId = (saved.data as { id: number }).id;
+    const db = w.app.db;
+    // Stand-in for a submission: holds the shared process lock, then records a request.
+    const inFlight = await db.sequelize.transaction();
+    await db
+      .getModel("mhdApprovalProcesses")
+      .findOne({ where: { id: processId }, transaction: inFlight, lock: inFlight.LOCK.SHARE });
+    const deletion = call(root, "deleteProcess", { id: processId });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await db.getModel("mhdApprovalRequests").create(
+      {
+        processId,
+        processRevision: 1,
+        processTitle: "Short-lived",
+        mode: "items",
+        sourceCollection: "orders",
+        sourceKey: "999999",
+        title: "x",
+        initiatorId: "1",
+        status: "withdrawn",
+        steps: [],
+      },
+      { transaction: inFlight },
+    );
+    await inFlight.commit();
+    expect((await deletion).status).toBe(409);
+  });
+
   it("hides the title when the reader cannot see its source field", async () => {
     const root = await w.as("root");
     const saved = await call(root, "saveProcess", {

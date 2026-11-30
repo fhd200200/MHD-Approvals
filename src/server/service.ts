@@ -141,6 +141,8 @@ export class ApprovalService {
   async deleteProcess(actor: Actor, id: number) {
     requireCapability(actor, "configure");
     await this.transaction(async (transaction) => {
+      // Exclusive lock first: waits for in-flight submissions, which hold a shared one.
+      await this.findProcess(id, transaction, "update");
       const used = await this.store
         .model("mhdApprovalRequests")
         .count({ where: { processId: id }, transaction });
@@ -208,10 +210,19 @@ export class ApprovalService {
     return names;
   }
 
-  private async findProcess(id: number, transaction?: Transaction): Promise<Model> {
-    const row = await this.store
-      .model("mhdApprovalProcesses")
-      .findOne({ where: { id }, ...(transaction ? { transaction } : {}) });
+  /** Loads a process; inside a transaction, `lock` holds its row until commit. */
+  private async findProcess(
+    id: number,
+    transaction?: Transaction,
+    lock?: "share" | "update",
+  ): Promise<Model> {
+    const row = await this.store.model("mhdApprovalProcesses").findOne({
+      where: { id },
+      ...(transaction ? { transaction } : {}),
+      ...(transaction && lock
+        ? { lock: lock === "share" ? transaction.LOCK.SHARE : transaction.LOCK.UPDATE }
+        : {}),
+    });
     if (!row) throw new ApprovalError("NOT_FOUND", "Approval process not found.");
     return row;
   }
@@ -250,7 +261,8 @@ export class ApprovalService {
     input: { processId: number; sourceKey: string | number; comment?: string },
   ) {
     return this.transaction(async (transaction) => {
-      const processRow = await this.findProcess(input.processId, transaction);
+      // Shared lock: a concurrent deletion waits, then sees this request and refuses.
+      const processRow = await this.findProcess(input.processId, transaction, "share");
       const process = plain(processRow) as unknown as ProcessRow;
       if (!process.enabled) {
         throw new ApprovalError("PROCESS_DISABLED", "This approval process is disabled.");
@@ -272,6 +284,8 @@ export class ApprovalService {
         lock: transaction.LOCK.UPDATE,
       });
       if (!locked) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
+      // Again under the lock: an edit we waited for may have moved it out of the user's scope.
+      await requireVisibleRecord(actor, this.db, collection.name, input.sourceKey, transaction);
       const sourceKey = String(locked.get(pk));
 
       const policy = submissionPolicy(

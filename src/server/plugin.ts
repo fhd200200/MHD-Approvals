@@ -2,7 +2,10 @@ import type { Context, Next } from "@nocobase/actions";
 import { Plugin } from "@nocobase/server";
 import { actorOf, type Actor } from "./access";
 import { ApprovalError } from "./engine";
+import { Effects } from "./effects";
 import { LockGuards } from "./guards";
+import { notificationHandler, type NotificationSender } from "./notifications";
+import { Outbox } from "./outbox";
 import { COLLECTIONS, INTERNAL_PREFIX, RESOURCE } from "./schema";
 import { ApprovalService } from "./service";
 import {
@@ -18,6 +21,15 @@ import {
   submitInput,
   transitionInput,
 } from "./validation";
+import {
+  ApprovalEventTrigger,
+  INSTRUCTION_TYPE,
+  SubmitForApprovalInstruction,
+  TRIGGER_TYPE,
+  workflowHandler,
+  workflowTargets,
+  type WorkflowPlugin,
+} from "./workflow";
 
 /** Actions any signed-in user may call; each one checks its own rules. */
 const PARTICIPANT_ACTIONS = [
@@ -44,6 +56,7 @@ const CONFIGURE_ACTIONS = [
 export default class MhdApprovalsServer extends Plugin {
   service!: ApprovalService;
   guards!: LockGuards;
+  outbox!: Outbox;
 
   override async beforeLoad() {
     for (const options of COLLECTIONS) this.db.collection(options);
@@ -54,6 +67,32 @@ export default class MhdApprovalsServer extends Plugin {
     this.guards = new LockGuards(this.db, this.service.store, () =>
       this.service.boundCollections(),
     );
+
+    // Side effects: written with each state change, delivered after commit.
+    this.outbox = new Outbox(this.db, this.log);
+    const effects = new Effects(this.outbox);
+    effects.workflowTargets = workflowTargets(() => this.workflowPlugin());
+    this.service.effects = effects;
+    this.outbox.handle(
+      "notify",
+      notificationHandler(
+        () => this.optionalPlugin<NotificationSender>("notification-manager"),
+        () => this.app.i18n?.language,
+      ),
+    );
+    this.outbox.handle(
+      "workflow",
+      workflowHandler(() => this.workflowPlugin()),
+    );
+    const workflow = this.workflowPlugin();
+    if (workflow) {
+      workflow.registerTrigger(TRIGGER_TYPE, new ApprovalEventTrigger(workflow));
+      workflow.registerInstruction(
+        INSTRUCTION_TYPE,
+        new SubmitForApprovalInstruction(workflow, () => this.service),
+      );
+    }
+
     this.service.onProcessesChanged = async () => {
       this.guards.invalidate();
       // Other nodes of a cluster drop their cached list too.
@@ -124,8 +163,28 @@ export default class MhdApprovalsServer extends Plugin {
       actions: [`${RESOURCE}:listAll`],
     });
 
-    this.app.on("afterStart", () => this.guards.start());
-    this.app.on("beforeStop", () => this.guards.stop());
+    this.app.on("afterStart", () => {
+      this.guards.start();
+      this.outbox.start();
+    });
+    this.app.on("beforeStop", async () => {
+      this.guards.stop();
+      await this.outbox.stop();
+    });
+  }
+
+  /** An installed and enabled plugin, or null. */
+  private optionalPlugin<T>(name: string): T | null {
+    try {
+      const plugin = this.app.pm.get(name) as unknown as { enabled?: boolean } | undefined;
+      return plugin && plugin.enabled !== false ? (plugin as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private workflowPlugin(): WorkflowPlugin | null {
+    return this.optionalPlugin<WorkflowPlugin>("workflow");
   }
 
   override async handleSyncMessage(message: { type?: string }) {
@@ -133,10 +192,14 @@ export default class MhdApprovalsServer extends Plugin {
   }
 
   override async afterEnable() {
-    if (this.app.started) await this.guards.start();
+    if (this.app.started) {
+      this.guards.start();
+      this.outbox.start();
+    }
   }
 
   override async afterDisable() {
     this.guards.stop();
+    await this.outbox.stop();
   }
 }

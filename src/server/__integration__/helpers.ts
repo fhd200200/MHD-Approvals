@@ -40,10 +40,14 @@ export interface World {
  * lines), a "staff" role that can manage them, and a "blind" role that cannot
  * view orders at all.
  */
-export async function createWorld(): Promise<World> {
+export async function createWorld(options: { plugins?: string[] } = {}): Promise<World> {
   const app = await createMockServer({
     acl: true,
-    plugins: [...PLUGINS, [MhdApprovalsServer, { name: "mhd-approvals" }]],
+    plugins: [
+      ...PLUGINS,
+      ...(options.plugins ?? []),
+      [MhdApprovalsServer, { name: "mhd-approvals" }],
+    ],
   });
   const collections = app.db.getRepository("collections");
   await collections.create({

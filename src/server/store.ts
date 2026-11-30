@@ -12,6 +12,12 @@ import {
   type UserId,
 } from "./engine";
 
+/** Reviewers who got a new pending task, and those whose pending task was cancelled. */
+export interface TaskChanges {
+  assigned: UserId[];
+  cancelled: UserId[];
+}
+
 /**
  * Row-level persistence of the approval state. Every function takes the caller's
  * transaction; nothing here checks permissions.
@@ -73,7 +79,7 @@ export class ApprovalStore {
     actorId: UserId,
     comment: string | undefined,
     transaction: Transaction,
-  ): Promise<void> {
+  ): Promise<TaskChanges> {
     const after = transition.state;
     const requestId = request.get("id") as number;
 
@@ -124,8 +130,9 @@ export class ApprovalStore {
     );
 
     await this.addEvents(requestId, transition.events, actorId, comment, transaction);
-    await this.syncTasks(requestId, after, transaction);
+    const changes = await this.syncTasks(requestId, after, transaction);
     if (terminal) await this.releaseLocks(request, after.status, transaction);
+    return changes;
   }
 
   async addEvents(
@@ -169,7 +176,12 @@ export class ApprovalStore {
   }
 
   /** Makes the pending tasks match the reviewers who can still act at the current step. */
-  async syncTasks(requestId: number, state: EngineState, transaction: Transaction): Promise<void> {
+  async syncTasks(
+    requestId: number,
+    state: EngineState,
+    transaction: Transaction,
+  ): Promise<TaskChanges> {
+    const changes: TaskChanges = { assigned: [], cancelled: [] };
     const Tasks = this.model("mhdApprovalTasks");
     const wanted = new Set(state.status === "in_review" ? pendingReviewers(state) : []);
     const pending = await Tasks.findAll({ where: { requestId, status: "pending" }, transaction });
@@ -181,8 +193,9 @@ export class ApprovalStore {
         (d) => d.stepIndex === stepIndex && d.reviewerId === userId,
       );
       await task.update({ status: acted ? "done" : "cancelled" }, { transaction });
+      if (!acted) changes.cancelled.push(userId);
     }
-    if (wanted.size === 0) return;
+    if (wanted.size === 0) return changes;
     const existing = await Tasks.findAll({
       where: { requestId, stepIndex: state.currentStep },
       attributes: ["userId"],
@@ -201,6 +214,8 @@ export class ApprovalStore {
         { transaction },
       );
     }
+    changes.assigned = missing;
+    return changes;
   }
 
   async createLocks(

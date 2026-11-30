@@ -6,6 +6,9 @@ import { NS, registerLocale } from "../client/locale";
 import {
   ApprovalActionsBlockModel,
   ApprovalTimelineBlockModel,
+  ApprovalStatusColumnModel,
+  ApproveSelectedActionModel,
+  RejectSelectedActionModel,
   SubmitForApprovalActionModel,
 } from "../client/models";
 import { ProcessesPage } from "../client/settings/ProcessesPage";
@@ -18,6 +21,9 @@ export default class MhdApprovalsClientV2 extends Plugin {
     this.flowEngine.registerModels({
       ApprovalActionsBlockModel,
       ApprovalTimelineBlockModel,
+      ApprovalStatusColumnModel,
+      ApproveSelectedActionModel,
+      RejectSelectedActionModel,
       SubmitForApprovalActionModel,
     });
     this.pluginSettingsManager.addMenuItem({

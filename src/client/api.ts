@@ -176,6 +176,11 @@ export class ApprovalsApi {
 
   eligibility = (collectionName: string, sourceKey: string | number) =>
     this.call<Eligibility>("eligibility", { collectionName, sourceKey });
+  statuses = (collectionName: string, sourceKeys: Array<string | number>) =>
+    this.call<Record<string, { requestId: number; status: RequestStatus } | undefined>>(
+      "statuses",
+      { collectionName, sourceKeys },
+    );
   get = (requestId: number) => this.call<RequestDetail>("get", { requestId });
   decide = (
     requestId: number,

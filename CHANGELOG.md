@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- "Approval status" table column (one `statuses` call per table, refreshed after approval actions), and "Approve selected" / "Reject selected" actions for a record's items table: they decide the selected line items the reader may decide and say how many were skipped.
 - "Approval actions" and "Approval timeline" blocks for a record's popup: the request's status and current step, Approve / Reject / Return for changes / Withdraw (from the server's permissions, with a comment, required for reject and return), and the history of the request. Every block showing the request reloads after an action.
 - "Submit for approval" record action (table rows and details blocks): shows the processes the user can submit with, or why the record cannot be submitted, and takes an optional comment.
 - Settings page (Settings > MHD Approvals): list, enable, edit and delete approval processes, and edit them in a five-section drawer (source, initiators, steps, notifications and options, review). English and Arabic, with right-to-left layout in Arabic.

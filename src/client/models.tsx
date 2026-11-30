@@ -1,9 +1,12 @@
 import { ActionModel, ActionSceneEnum, BlockModel } from "@nocobase/client-v2";
-import { tExpr, type MultiRecordResource } from "@nocobase/flow-engine";
+import { tExpr } from "@nocobase/flow-engine";
 import React from "react";
+import { ApprovalsApi, type RequestClient } from "./api";
+import { Direction } from "./Direction";
+import { NS } from "./locale";
+import { SubmitDialog } from "./submit/SubmitDialog";
 
-// Spike: checks the client-v2 APIs the plugin relies on. Replaced by the real models.
-
+// Spike: checks the block APIs the review blocks rely on. Replaced by the review blocks.
 export class SpikeBlockModel extends BlockModel {
   override renderComponent() {
     const args = (this.context.view?.inputArgs ?? {}) as Record<string, unknown>;
@@ -16,24 +19,54 @@ export class SpikeBlockModel extends BlockModel {
 }
 SpikeBlockModel.define({ label: tExpr("MHD spike block") });
 
-export class SpikeSelectedActionModel extends ActionModel {
-  static scene = ActionSceneEnum.collection;
-  override defaultProps = { title: "MHD spike selected" };
+/** Record action: opens a dialog to submit the record with one of the eligible processes. */
+export class SubmitForApprovalActionModel extends ActionModel {
+  static scene = ActionSceneEnum.record;
+  override defaultProps = {
+    type: "link" as const,
+    title: tExpr("Submit for approval", { ns: NS }),
+    icon: "AuditOutlined",
+  };
 }
-SpikeSelectedActionModel.define({ label: tExpr("MHD spike selected") });
-SpikeSelectedActionModel.registerFlow({
-  key: "spike",
+SubmitForApprovalActionModel.define({ label: tExpr("Submit for approval", { ns: NS }) });
+SubmitForApprovalActionModel.registerFlow({
+  key: "mhdSubmit",
   on: "click",
   steps: {
-    run: {
+    open: {
       async handler(ctx) {
-        const resource = ctx.blockModel?.resource as MultiRecordResource | undefined;
-        const rows = resource?.getSelectedRows() ?? [];
-        (window as unknown as { __mhdSpike?: unknown }).__mhdSpike = {
-          collection: ctx.blockModel?.collection?.name,
-          keys: rows.map((r: Record<string, unknown>) => r.id),
-        };
-        ctx.message.info(`selected ${rows.length}`);
+        const block = ctx.blockModel;
+        const collection = block?.collection;
+        const record = ctx.record as Record<string, unknown> | undefined;
+        if (!collection || !record) {
+          ctx.message.error(ctx.t("No record", { ns: NS }));
+          return;
+        }
+        if (collection.dataSourceKey && collection.dataSourceKey !== "main") {
+          ctx.message.error(ctx.t("Approvals work only with the main data source.", { ns: NS }));
+          return;
+        }
+        const sourceKey = collection.getFilterByTK(record) as string | number;
+        const api = new ApprovalsApi(ctx.api as RequestClient);
+        ctx.viewer.dialog({
+          title: ctx.t("Submit for approval", { ns: NS }),
+          width: 520,
+          content: (view: { close: () => unknown }) => (
+            <Direction>
+              <SubmitDialog
+                api={api}
+                collectionName={collection.name}
+                sourceKey={sourceKey}
+                onCancel={() => void view.close()}
+                onSubmitted={() => {
+                  ctx.message.success(ctx.t("Submitted for approval.", { ns: NS }));
+                  void view.close();
+                  void block?.resource?.refresh?.();
+                }}
+              />
+            </Direction>
+          ),
+        });
       },
     },
   },

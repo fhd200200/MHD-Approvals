@@ -1,0 +1,68 @@
+import type { Eligibility, RequestStatus } from "../api";
+
+/** English text (also the translation key) for each status. */
+export const STATUS_TEXT: Record<RequestStatus, string> = {
+  in_review: "In review",
+  approved: "Approved",
+  partially_approved: "Partially approved",
+  rejected: "Rejected",
+  returned: "Returned",
+  withdrawn: "Withdrawn",
+};
+
+/** English text (also the translation key) for why a process cannot be used. */
+export function reasonText(code: string | null): string {
+  switch (code) {
+    case "NOT_ELIGIBLE":
+      return "You are not allowed to submit with this process.";
+    case "ALREADY_APPROVED":
+      return "This record has already been approved.";
+    case "SUBMISSION_ACTIVE":
+      return "This record is already in review.";
+    case "RESUBMIT_NOT_ALLOWED":
+      return "Only the original submitter can submit this record again, through the same process.";
+    case "PROCESS_DISABLED":
+      return "This process is disabled.";
+    default:
+      return "This process cannot be used for this record.";
+  }
+}
+
+export interface SubmitChoices {
+  /** Processes the user can submit with. */
+  available: Array<{ id: number; title: string }>;
+  /** Processes the user cannot use, with the reason. */
+  unavailable: Array<{ id: number; title: string; reason: string }>;
+  /** Preselected process: the only available one, if there is exactly one. */
+  defaultId: number | null;
+  /** Why nothing can be submitted (English key), or null when something can. */
+  blocked: string | null;
+}
+
+/** What the submit dialog offers, from `eligibility`. */
+export function submitChoices(e: Eligibility): SubmitChoices {
+  const available = e.processes
+    .filter((p) => p.canSubmit)
+    .map((p) => ({ id: p.id, title: p.title }));
+  const unavailable = e.processes
+    .filter((p) => !p.canSubmit)
+    .map((p) => ({ id: p.id, title: p.title, reason: reasonText(p.reason) }));
+  let blocked: string | null = null;
+  if (available.length === 0) {
+    if (e.processes.length === 0) blocked = "No approval process is set up for these records.";
+    else {
+      // The same reason for every process (e.g. already in review) is shown once.
+      const reasons = [...new Set(unavailable.map((p) => p.reason))];
+      blocked =
+        reasons.length === 1 && reasons[0]
+          ? reasons[0]
+          : "None of the approval processes can be used for this record.";
+    }
+  }
+  return {
+    available,
+    unavailable,
+    defaultId: available.length === 1 ? (available[0]?.id ?? null) : null,
+    blocked,
+  };
+}

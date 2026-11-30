@@ -64,6 +64,19 @@ export interface Metadata {
   notificationChannels: Array<{ name: string; title: string; type: string }>;
 }
 
+export type RequestStatus =
+  | "in_review"
+  | "approved"
+  | "partially_approved"
+  | "rejected"
+  | "returned"
+  | "withdrawn";
+
+export interface Eligibility {
+  latest: { id: number; status: RequestStatus } | null;
+  processes: Array<{ id: number; title: string; canSubmit: boolean; reason: string | null }>;
+}
+
 /** Turns a failed request into `{ status, code, message }`; rethrows anything else. */
 export function toApiError(error: unknown): ApiError {
   const response = (error as { response?: { status?: number; data?: { errors?: ApiError[] } } })
@@ -107,4 +120,12 @@ export class ApprovalsApi {
     this.call<ProcessRow>("setProcessEnabled", { id, enabled });
   deleteProcess = (id: number) => this.call<{ id: number }>("deleteProcess", { id });
   metadata = () => this.call<Metadata>("metadata");
+
+  eligibility = (collectionName: string, sourceKey: string | number) =>
+    this.call<Eligibility>("eligibility", { collectionName, sourceKey });
+  submit = (processId: number, sourceKey: string | number, comment?: string) =>
+    this.call<{ id: number; status: RequestStatus; version: number }>(
+      "submit",
+      comment ? { processId, sourceKey, comment } : { processId, sourceKey },
+    );
 }

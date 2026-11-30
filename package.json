@@ -64,7 +64,7 @@
     "@nocobase/test": "^2.2.53",
     "@nocobase/utils": "^2.2.53",
     "@playwright/test": "1.65.1",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "antd": "^5.24.2",
     "esbuild": "^0.28.2",

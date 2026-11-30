@@ -18,13 +18,22 @@ import { StatusCell } from "./status/StatusCell";
 import { ReviewActions } from "./review/ReviewActions";
 import { SubmitDialog } from "./submit/SubmitDialog";
 
-/** The record a block in a record's popup belongs to (`ctx.view.inputArgs`). */
+/**
+ * The record a block in a record's popup belongs to (`ctx.view.inputArgs`). On the
+ * request page, the view also names the request (`mhdRequestId`), so blocks show that
+ * request rather than the record's latest one.
+ */
 function popupRecord(model: BlockModel) {
   const args = (model.context.view?.inputArgs ?? {}) as {
     collectionName?: string;
     filterByTk?: string | number;
+    mhdRequestId?: number;
   };
-  return { collectionName: args.collectionName, sourceKey: args.filterByTk };
+  return {
+    collectionName: args.collectionName,
+    sourceKey: args.filterByTk,
+    ...(typeof args.mhdRequestId === "number" ? { requestId: args.mhdRequestId } : {}),
+  };
 }
 
 /** Block for a record's popup: the request's state and Approve / Reject / Return / Withdraw. */

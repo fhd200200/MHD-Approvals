@@ -80,6 +80,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
     }
   ],
   "lockAfterApproval": true,
+  "customPage": false,
   "enabled": true
 }
 ```
@@ -89,8 +90,17 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step `agreement`: `all` (every reviewer must approve; one rejection rejects) or `any` (one approval passes; all must reject).
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
 - Steps and reviewers are frozen on each request at submission.
+- `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
 
 `notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).
+
+## Request page
+
+`/admin/mhd-approvals/requests/<id>` is where notifications and the "Approval requests" block lead. `get` returns `processId` and `customPage` with the request.
+
+- **Built-in** (`customPage: false`): status, actions, the submitted values, the line items with their status, and the timeline.
+- **Designed** (`customPage: true`): a NocoBase page, one per process, opened for the request's record the way a record's popup is (its view's `inputArgs` carry `collectionName`, `filterByTk` and `mhdRequestId`). Turn on the UI editor on any request of the process and add blocks: **Details → Current record**, sub-tables, and the **Approval actions** / **Approval timeline** blocks, which show that request. The page is stored as a `ChildPageModel` under the flow model `mhd-approvals-process-<processId>-page`, created the first time the page is opened in the UI editor.
+- A designed page reads the record as it is now; the built-in page shows the values captured at submission. With `lockAfterApproval`, they are the same while the request is in review and after approval.
 
 ## Notifications
 

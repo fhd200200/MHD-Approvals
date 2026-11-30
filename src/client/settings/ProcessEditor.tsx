@@ -335,6 +335,16 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           >
             <Switch />
           </Form.Item>
+          <Form.Item
+            name="customPage"
+            label={t("Design the request page")}
+            extra={t(
+              "When on, the request page shows the page you design with the UI editor (open a request of this process and turn on the UI editor). When off, the built-in page is shown.",
+            )}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
           <Form.Item name="enabled" label={t("Enable the process")} valuePropName="checked">
             <Switch />
           </Form.Item>

@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Designable request page: a process option ("Design the request page", `customPage`) replaces the built-in request page with a NocoBase page designed in the UI editor, per process, opened for the request's record (Details of the current record, sub-tables, and the approval blocks, which show that request). The page's back arrow goes back.
+- The "Approval event" trigger and the "Submit for approval" node are now available in the workflow canvas: forms to choose processes and events, the process and the trigger variables for the node, and the trigger's variables (`event`, `actorId`, `comment`, `data`, `request.*`) in the variable picker.
+
+### Fixed
+
+- The Plugin Manager reported the plugin as incompatible (dependency check failed, with an empty table): the build now writes `dist/externalVersion.js`.
+- A "Submit for approval" node could not be added to a workflow (its settings were required before it existed); missing settings now fail the job when it runs.
+
 ## [1.0.0-beta.1] - 2026-11-30
 
 ### Changed

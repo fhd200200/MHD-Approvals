@@ -50,6 +50,7 @@ export const processInput = z
     steps: z.array(step).min(1).max(LIMITS.maxSteps),
     lockAfterApproval: z.boolean().default(true),
     notificationChannel: z.string().max(100).optional(),
+    customPage: z.boolean().default(false),
     enabled: z.boolean().default(true),
   })
   .strict()

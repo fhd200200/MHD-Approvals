@@ -34,6 +34,14 @@ npm run test:e2e
 
 Set `E2E_SCREENSHOTS=1` to write the documentation screenshots to `docs/screenshots/`, and `E2E_CHROMIUM_PATH` to use an already installed Chromium. On GitHub, the "Browser tests" workflow runs them on demand, and when the browser tests change.
 
+## Releasing
+
+1. Set the version in `package.json` (`npm version <x.y.z> --no-git-tag-version`), and rename the `[Unreleased]` section of `CHANGELOG.md` to `[x.y.z] - YYYY-MM-DD`.
+2. Merge that change to `main`.
+3. Tag the merge commit `vx.y.z` and push the tag. The **Release** workflow checks that the tag matches `package.json`, runs `npm run check`, builds the archive with `npm run package`, and publishes a GitHub Release with the `.tgz` and its `.sha256` (a pre-release for versions such as `1.0.0-beta.1`).
+
+`npm run package` checks that the archive contains the server, both clients and no source maps. The browser tests install the plugin from this archive.
+
 ## Code rules
 
 - TypeScript strict mode; no `any`.

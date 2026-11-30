@@ -20,6 +20,14 @@ Approval workflows for **NocoBase 2.x** (modern client): approve or reject indiv
 - NocoBase 2.2.0 or later in the 2.x line, using the modern (V2) client.
 - PostgreSQL or MySQL.
 
+## Installation
+
+1. Download `mhd-plugin-approvals-<version>.tgz` from the [Releases](../../releases) page, and check it against the `.sha256` file next to it (`shasum -a 256 -c <file>.sha256`).
+2. In NocoBase, open **Settings → Plugin manager → Add & Update → Upload plugin**, and choose the archive.
+3. Enable **MHD Approvals**. Its settings are under **Settings → MHD Approvals**.
+
+To build the archive yourself: `npm ci && npm run package` (written to `release/`).
+
 ## Documentation
 
 Step-by-step guides with screenshots are coming in `docs/`. The design and roadmap are in [docs/plan.md](docs/plan.md).

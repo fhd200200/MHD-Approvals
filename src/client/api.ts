@@ -77,6 +77,59 @@ export interface Eligibility {
   processes: Array<{ id: number; title: string; canSubmit: boolean; reason: string | null }>;
 }
 
+export interface UserRef {
+  id: string;
+  name: string;
+}
+
+export interface RequestEvent {
+  type:
+    | "submitted"
+    | "resubmitted"
+    | "decided"
+    | "advanced"
+    | "returned"
+    | "withdrawn"
+    | "completed";
+  actor: UserRef | null;
+  stepIndex: number | null;
+  comment: string | null;
+  data: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+/** `get`: a request as the reader may see it. */
+export interface RequestDetail {
+  id: number;
+  processTitle: string;
+  mode: "record" | "items";
+  sourceCollection: string;
+  sourceKey: string;
+  title: string;
+  status: RequestStatus;
+  version: number;
+  currentStep: number;
+  initiator: UserRef | null;
+  createdAt: string;
+  completedAt: string | null;
+  steps: Array<{
+    id: string;
+    title: string;
+    agreement: "all" | "any";
+    reviewers: Array<UserRef & { task: string | null }>;
+  }>;
+  items: Array<{ key: string; status: string }>;
+  events: RequestEvent[];
+  permissions: {
+    decidableItemKeys: string[];
+    canReturn: boolean;
+    canWithdraw: boolean;
+    canResubmit: boolean;
+  };
+}
+
+export type ActionResult = { id: number; status: RequestStatus; version: number };
+
 /** Turns a failed request into `{ status, code, message }`; rethrows anything else. */
 export function toApiError(error: unknown): ApiError {
   const response = (error as { response?: { status?: number; data?: { errors?: ApiError[] } } })
@@ -123,6 +176,25 @@ export class ApprovalsApi {
 
   eligibility = (collectionName: string, sourceKey: string | number) =>
     this.call<Eligibility>("eligibility", { collectionName, sourceKey });
+  get = (requestId: number) => this.call<RequestDetail>("get", { requestId });
+  decide = (
+    requestId: number,
+    version: number,
+    decision: "approve" | "reject",
+    itemKeys?: string[],
+    comment?: string,
+  ) =>
+    this.call<ActionResult>("decide", {
+      requestId,
+      version,
+      decision,
+      ...(itemKeys ? { itemKeys } : {}),
+      ...(comment ? { comment } : {}),
+    });
+  returnToInitiator = (requestId: number, version: number, comment: string) =>
+    this.call<ActionResult>("return", { requestId, version, comment });
+  withdraw = (requestId: number, version: number, comment?: string) =>
+    this.call<ActionResult>("withdraw", { requestId, version, ...(comment ? { comment } : {}) });
   submit = (processId: number, sourceKey: string | number, comment?: string) =>
     this.call<{ id: number; status: RequestStatus; version: number }>(
       "submit",

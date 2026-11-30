@@ -4,20 +4,44 @@ import React from "react";
 import { ApprovalsApi, type RequestClient } from "./api";
 import { Direction } from "./Direction";
 import { NS } from "./locale";
+import { RequestTimeline } from "./review/RequestTimeline";
+import { ReviewActions } from "./review/ReviewActions";
 import { SubmitDialog } from "./submit/SubmitDialog";
 
-// Spike: checks the block APIs the review blocks rely on. Replaced by the review blocks.
-export class SpikeBlockModel extends BlockModel {
+/** The record a block in a record's popup belongs to (`ctx.view.inputArgs`). */
+function popupRecord(model: BlockModel) {
+  const args = (model.context.view?.inputArgs ?? {}) as {
+    collectionName?: string;
+    filterByTk?: string | number;
+  };
+  return { collectionName: args.collectionName, sourceKey: args.filterByTk };
+}
+
+/** Block for a record's popup: the request's state and Approve / Reject / Return / Withdraw. */
+export class ApprovalActionsBlockModel extends BlockModel {
   override renderComponent() {
-    const args = (this.context.view?.inputArgs ?? {}) as Record<string, unknown>;
+    const api = new ApprovalsApi(this.context.api as RequestClient);
     return (
-      <div data-testid="mhd-spike-block">
-        spike-block {String(args.collectionName ?? "")}:{String(args.filterByTk ?? "")}
-      </div>
+      <Direction>
+        <ReviewActions api={api} {...popupRecord(this)} />
+      </Direction>
     );
   }
 }
-SpikeBlockModel.define({ label: tExpr("MHD spike block") });
+ApprovalActionsBlockModel.define({ label: tExpr("Approval actions", { ns: NS }) });
+
+/** Block for a record's popup: the history of the record's latest request. */
+export class ApprovalTimelineBlockModel extends BlockModel {
+  override renderComponent() {
+    const api = new ApprovalsApi(this.context.api as RequestClient);
+    return (
+      <Direction>
+        <RequestTimeline api={api} {...popupRecord(this)} />
+      </Direction>
+    );
+  }
+}
+ApprovalTimelineBlockModel.define({ label: tExpr("Approval timeline", { ns: NS }) });
 
 /** Record action: opens a dialog to submit the record with one of the eligible processes. */
 export class SubmitForApprovalActionModel extends ActionModel {

@@ -1,0 +1,116 @@
+import type { RequestDetail, RequestEvent, RequestStatus } from "../api";
+import { STATUS_TEXT } from "../submit/options";
+
+export type ReviewAction = "approve" | "reject" | "return" | "withdraw";
+
+/** Actions the reader may take now, from the server's `permissions` (never re-derived). */
+export function availableActions(detail: RequestDetail): ReviewAction[] {
+  if (detail.status !== "in_review") return [];
+  const p = detail.permissions;
+  const actions: ReviewAction[] = [];
+  if (p.decidableItemKeys.length > 0) actions.push("approve", "reject");
+  if (p.canReturn) actions.push("return");
+  if (p.canWithdraw) actions.push("withdraw");
+  return actions;
+}
+
+/** Reject and return need a comment (the server enforces it too). */
+export function commentRequired(action: ReviewAction): boolean {
+  return action === "reject" || action === "return";
+}
+
+/**
+ * Item keys sent with a decision: none for whole-record requests; for line items,
+ * the chosen keys limited to those the reader may decide, or all of those.
+ */
+export function decisionItemKeys(detail: RequestDetail, chosen?: string[]): string[] | undefined {
+  if (detail.mode !== "items") return undefined;
+  const decidable = detail.permissions.decidableItemKeys;
+  if (!chosen) return decidable;
+  const allowed = new Set(decidable);
+  return chosen.map(String).filter((k) => allowed.has(k));
+}
+
+export const STATUS_COLOR: Record<RequestStatus, string> = {
+  in_review: "processing",
+  approved: "success",
+  partially_approved: "warning",
+  rejected: "error",
+  returned: "warning",
+  withdrawn: "default",
+};
+
+export interface TimelineEntry {
+  key: string;
+  color: "blue" | "green" | "red" | "orange" | "gray";
+  /** English text (translation key); `{{step}}` and `{{count}}` are filled from params. */
+  text: string;
+  params: { step?: string; count?: number };
+  actor: string | null;
+  comment: string | null;
+  createdAt: string;
+}
+
+function stepTitle(detail: RequestDetail, index: number | null | undefined): string {
+  if (index === null || index === undefined) return "";
+  return detail.steps[index]?.title || `#${index + 1}`;
+}
+
+function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key"> {
+  const base = {
+    actor: e.actor?.name ?? null,
+    comment: e.comment,
+    createdAt: e.createdAt,
+  };
+  const data = e.data ?? {};
+  switch (e.type) {
+    case "submitted":
+      return { ...base, color: "blue", text: "Submitted", params: {} };
+    case "resubmitted":
+      return { ...base, color: "blue", text: "Submitted again", params: {} };
+    case "decided": {
+      const approve = data.decision === "approve";
+      const count = Array.isArray(data.itemKeys) ? data.itemKeys.length : 0;
+      const items = detail.mode === "items" && count > 0;
+      return {
+        ...base,
+        color: approve ? "green" : "red",
+        text: approve
+          ? items
+            ? "Approved {{count}} items at {{step}}"
+            : "Approved at {{step}}"
+          : items
+            ? "Rejected {{count}} items at {{step}}"
+            : "Rejected at {{step}}",
+        params: { step: stepTitle(detail, e.stepIndex), ...(items ? { count } : {}) },
+      };
+    }
+    case "advanced":
+      return {
+        ...base,
+        color: "blue",
+        text: "Moved to {{step}}",
+        params: { step: stepTitle(detail, e.stepIndex) },
+      };
+    case "returned":
+      return { ...base, color: "orange", text: "Returned for changes", params: {} };
+    case "withdrawn":
+      return { ...base, color: "gray", text: "Withdrawn", params: {} };
+    case "completed": {
+      const status = data.status as RequestStatus;
+      return {
+        ...base,
+        color: status === "approved" ? "green" : status === "rejected" ? "red" : "orange",
+        text: STATUS_TEXT[status] ?? String(status),
+        params: {},
+      };
+    }
+    default:
+      return { ...base, color: "gray", text: String(e.type), params: {} };
+  }
+}
+
+/** The request's events as timeline entries, oldest first. */
+export function timeline(detail: RequestDetail): TimelineEntry[] {
+  return detail.events.map((e, i) => ({ key: `${i}`, ...entry(detail, e) }));
+}

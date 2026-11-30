@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.1] - 2026-11-30
+
 ### Changed
 
 - The plugin has no runtime dependencies: `zod` is bundled into the server build.

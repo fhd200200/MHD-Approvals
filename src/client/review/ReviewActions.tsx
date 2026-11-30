@@ -1,0 +1,190 @@
+import { Alert, App, Button, Descriptions, Empty, Input, Modal, Space, Spin, Tag } from "antd";
+import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { ApiError, ApprovalsApi } from "../api";
+import { NS } from "../locale";
+import { STATUS_TEXT } from "../submit/options";
+import {
+  availableActions,
+  commentRequired,
+  decisionItemKeys,
+  STATUS_COLOR,
+  type ReviewAction,
+} from "./logic";
+import { notifyChanged, useRecordRequest } from "./useRecordRequest";
+
+const ACTION_TEXT: Record<ReviewAction, string> = {
+  approve: "Approve",
+  reject: "Reject",
+  return: "Return for changes",
+  withdraw: "Withdraw",
+};
+
+/** Runs one approval action on a request, with the comment, and reports the outcome. */
+export async function runAction(
+  api: ApprovalsApi,
+  action: ReviewAction,
+  request: { id: number; version: number },
+  comment: string,
+  itemKeys?: string[],
+) {
+  const text = comment.trim() || undefined;
+  switch (action) {
+    case "approve":
+    case "reject":
+      return api.decide(request.id, request.version, action, itemKeys, text);
+    case "return":
+      return api.returnToInitiator(request.id, request.version, text ?? "");
+    case "withdraw":
+      return api.withdraw(request.id, request.version, text);
+  }
+}
+
+/** Dialog asking for the comment of an action; resolves when done or cancelled. */
+export function ActionDialog({
+  action,
+  count,
+  onCancel,
+  onConfirm,
+}: {
+  action: ReviewAction | null;
+  count?: number;
+  onCancel: () => void;
+  onConfirm: (comment: string) => Promise<void>;
+}) {
+  const { t } = useTranslation(NS);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const required = action ? commentRequired(action) : false;
+  const close = () => {
+    setComment("");
+    setError(null);
+    onCancel();
+  };
+  return (
+    <Modal
+      open={action !== null}
+      title={action ? t(ACTION_TEXT[action]) : ""}
+      okText={action ? t(ACTION_TEXT[action]) : ""}
+      cancelText={t("Cancel")}
+      okButtonProps={{
+        danger: action === "reject",
+        disabled: required && comment.trim() === "",
+        loading: busy,
+        "data-testid": "mhd-action-confirm",
+      }}
+      onCancel={close}
+      onOk={async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          await onConfirm(comment);
+          setComment("");
+        } catch (e) {
+          setError(e as ApiError);
+        } finally {
+          setBusy(false);
+        }
+      }}
+      destroyOnClose
+    >
+      <Space direction="vertical" style={{ width: "100%" }}>
+        {count !== undefined && <span>{t("Items: {{count}}", { count })}</span>}
+        <Input.TextArea
+          rows={3}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder={required ? t("Comment (required)") : t("Comment (optional)")}
+          data-testid="mhd-action-comment"
+        />
+        {error && <Alert type="error" showIcon message={error.message} />}
+      </Space>
+    </Modal>
+  );
+}
+
+/** Block body: the record's request, its current step, and the actions the reader may take. */
+export function ReviewActions({
+  api,
+  collectionName,
+  sourceKey,
+}: {
+  api: ApprovalsApi;
+  collectionName?: string;
+  sourceKey?: string | number;
+}) {
+  const { t } = useTranslation(NS);
+  const { message } = App.useApp();
+  const { detail, error } = useRecordRequest(api, collectionName, sourceKey);
+  const [action, setAction] = useState<ReviewAction | null>(null);
+
+  if (!collectionName || sourceKey === undefined) {
+    return <Alert type="info" message={t("Add this block inside a record's popup.")} />;
+  }
+  if (error) return <Alert type="error" showIcon message={error.message} />;
+  if (detail === undefined) return <Spin />;
+  if (detail === null) {
+    return <Empty description={t("This record has not been submitted for approval.")} />;
+  }
+
+  const actions = availableActions(detail);
+  const step = detail.status === "in_review" ? detail.steps[detail.currentStep] : undefined;
+  const itemKeys = decisionItemKeys(detail);
+
+  return (
+    <div data-testid="mhd-review-actions">
+      <Descriptions size="small" column={1}>
+        <Descriptions.Item label={t("Approval process")}>{detail.processTitle}</Descriptions.Item>
+        <Descriptions.Item label={t("Status")}>
+          <Tag color={STATUS_COLOR[detail.status]} data-testid="mhd-review-status">
+            {t(STATUS_TEXT[detail.status])}
+          </Tag>
+        </Descriptions.Item>
+        {step && (
+          <Descriptions.Item label={t("Current step")}>
+            {step.title} —{" "}
+            {step.reviewers
+              .map((r) => (r.task === "pending" ? r.name : null))
+              .filter(Boolean)
+              .join("، ") || t("No pending reviewers")}
+          </Descriptions.Item>
+        )}
+        {detail.initiator && (
+          <Descriptions.Item label={t("Submitted by")}>{detail.initiator.name}</Descriptions.Item>
+        )}
+      </Descriptions>
+      {actions.length > 0 && (
+        <Space wrap style={{ marginTop: 8 }}>
+          {actions.map((a) => (
+            <Button
+              key={a}
+              type={a === "approve" ? "primary" : "default"}
+              danger={a === "reject"}
+              onClick={() => setAction(a)}
+              data-testid={`mhd-action-${a}`}
+            >
+              {t(ACTION_TEXT[a])}
+            </Button>
+          ))}
+        </Space>
+      )}
+      <ActionDialog
+        action={action}
+        count={
+          detail.mode === "items" && (action === "approve" || action === "reject")
+            ? itemKeys?.length
+            : undefined
+        }
+        onCancel={() => setAction(null)}
+        onConfirm={async (comment) => {
+          if (!action) return;
+          await runAction(api, action, detail, comment, itemKeys);
+          setAction(null);
+          message.success(t("Done."));
+          notifyChanged(detail.id);
+        }}
+      />
+    </div>
+  );
+}

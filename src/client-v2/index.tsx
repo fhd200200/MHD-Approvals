@@ -3,7 +3,11 @@ import React from "react";
 import { ApprovalsApi } from "../client/api";
 import { Direction } from "../client/Direction";
 import { NS, registerLocale } from "../client/locale";
-import { SpikeBlockModel, SubmitForApprovalActionModel } from "../client/models";
+import {
+  ApprovalActionsBlockModel,
+  ApprovalTimelineBlockModel,
+  SubmitForApprovalActionModel,
+} from "../client/models";
 import { ProcessesPage } from "../client/settings/ProcessesPage";
 
 /** Plugin for the standalone client-v2 application. */
@@ -11,7 +15,11 @@ export default class MhdApprovalsClientV2 extends Plugin {
   override async load() {
     registerLocale(this.app.i18n);
     const api = new ApprovalsApi(this.app.apiClient);
-    this.flowEngine.registerModels({ SpikeBlockModel, SubmitForApprovalActionModel });
+    this.flowEngine.registerModels({
+      ApprovalActionsBlockModel,
+      ApprovalTimelineBlockModel,
+      SubmitForApprovalActionModel,
+    });
     this.pluginSettingsManager.addMenuItem({
       key: "mhd-approvals",
       title: this.app.i18n.t("MHD Approvals", { ns: NS }),

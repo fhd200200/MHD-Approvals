@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import type { RequestDetail } from "../../api";
+import { availableActions, commentRequired, decisionItemKeys, timeline } from "../logic";
+
+const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
+  id: 1,
+  processTitle: "P",
+  mode: "record",
+  sourceCollection: "orders",
+  sourceKey: "1",
+  title: "PO-1",
+  status: "in_review",
+  version: 1,
+  currentStep: 0,
+  initiator: { id: "2", name: "Sara" },
+  createdAt: "2026-01-01T00:00:00Z",
+  completedAt: null,
+  steps: [
+    { id: "a", title: "Manager", agreement: "all", reviewers: [] },
+    { id: "b", title: "", agreement: "any", reviewers: [] },
+  ],
+  items: [],
+  events: [],
+  permissions: { decidableItemKeys: [], canReturn: false, canWithdraw: false, canResubmit: false },
+  ...over,
+});
+const perms = (p: Partial<RequestDetail["permissions"]>) => ({
+  permissions: { ...detail().permissions, ...p },
+});
+
+describe("availableActions", () => {
+  it("offers decisions to a reviewer with something to decide", () => {
+    expect(availableActions(detail(perms({ decidableItemKeys: ["1"], canReturn: true })))).toEqual([
+      "approve",
+      "reject",
+      "return",
+    ]);
+  });
+
+  it("offers withdraw to the initiator", () => {
+    expect(availableActions(detail(perms({ canWithdraw: true })))).toEqual(["withdraw"]);
+  });
+
+  it("offers nothing once the request is closed", () => {
+    expect(
+      availableActions(detail({ status: "approved", ...perms({ decidableItemKeys: ["1"] }) })),
+    ).toEqual([]);
+  });
+
+  it("requires comments for reject and return only", () => {
+    expect(
+      ["approve", "reject", "return", "withdraw"].map((a) => commentRequired(a as never)),
+    ).toEqual([false, true, true, false]);
+  });
+});
+
+describe("decisionItemKeys", () => {
+  it("sends no keys for whole-record requests", () => {
+    expect(decisionItemKeys(detail(perms({ decidableItemKeys: ["1"] })), ["1"])).toBeUndefined();
+  });
+
+  it("sends all decidable items, or the chosen ones the reader may decide", () => {
+    const d = detail({ mode: "items", ...perms({ decidableItemKeys: ["1", "2", "3"] }) });
+    expect(decisionItemKeys(d)).toEqual(["1", "2", "3"]);
+    expect(decisionItemKeys(d, ["2", "9"])).toEqual(["2"]);
+  });
+});
+
+describe("timeline", () => {
+  it("describes each event", () => {
+    const at = "2026-01-01T00:00:00Z";
+    const sara = { id: "2", name: "Sara" };
+    const d = detail({
+      mode: "items",
+      events: [
+        {
+          type: "submitted",
+          actor: sara,
+          stepIndex: null,
+          comment: "go",
+          data: null,
+          createdAt: at,
+        },
+        {
+          type: "decided",
+          actor: sara,
+          stepIndex: 0,
+          comment: null,
+          data: { decision: "approve", itemKeys: ["1", "2"] },
+          createdAt: at,
+        },
+        {
+          type: "advanced",
+          actor: null,
+          stepIndex: 1,
+          comment: null,
+          data: { fromStep: 0 },
+          createdAt: at,
+        },
+        {
+          type: "completed",
+          actor: null,
+          stepIndex: null,
+          comment: null,
+          data: { status: "rejected" },
+          createdAt: at,
+        },
+      ],
+    });
+    expect(timeline(d).map((e) => [e.text, e.params, e.color, e.actor, e.comment])).toEqual([
+      ["Submitted", {}, "blue", "Sara", "go"],
+      [
+        "Approved {{count}} items at {{step}}",
+        { step: "Manager", count: 2 },
+        "green",
+        "Sara",
+        null,
+      ],
+      ["Moved to {{step}}", { step: "#2" }, "blue", null, null],
+      ["Rejected", {}, "red", null, null],
+    ]);
+  });
+});

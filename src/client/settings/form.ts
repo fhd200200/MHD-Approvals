@@ -91,9 +91,14 @@ export function emptyForm(): FormValues {
   };
 }
 
-/** Operators offered for a field: lists of booleans are not supported by the server. */
+/**
+ * Operators offered for a field. JSON values cannot be compared (only `empty` /
+ * `notEmpty` work), and the server takes no lists of booleans.
+ */
 export function operatorsFor(fieldType: string | undefined): readonly Operator[] {
-  return fieldType === "boolean" ? OPERATORS.filter((op) => !LIST_VALUE.includes(op)) : OPERATORS;
+  if (fieldType === "json" || fieldType === "jsonb") return NO_VALUE;
+  if (fieldType === "boolean") return OPERATORS.filter((op) => !LIST_VALUE.includes(op));
+  return OPERATORS;
 }
 
 function conditionToForm(c: { field: string; operator: string; value?: unknown }) {

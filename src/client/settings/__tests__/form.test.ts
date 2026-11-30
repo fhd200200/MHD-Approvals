@@ -134,6 +134,7 @@ describe("process form conversion", () => {
     expect(operatorsFor("boolean")).not.toContain("in");
     expect(operatorsFor("boolean")).not.toContain("notIn");
     expect(operatorsFor("string")).toContain("in");
+    expect(operatorsFor("json")).toEqual(["empty", "notEmpty"]);
   });
 
   it("sends only the chosen reviewer source and drops the items field for whole records", () => {

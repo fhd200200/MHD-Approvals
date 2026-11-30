@@ -13,7 +13,7 @@ import {
   Switch,
   Typography,
 } from "antd";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, ApprovalsApi, Metadata, ProcessRow } from "../api";
 import { NS } from "../locale";
@@ -471,6 +471,12 @@ function ConditionRow({
     | string
     | undefined;
   const operators = operatorsFor(fields.find((f) => f.value === fieldName)?.type);
+  useEffect(() => {
+    // A field that does not support the chosen operator switches to its first one.
+    if (operator && !operators.includes(operator) && operators[0]) {
+      form.setFieldValue(["steps", step, "conditions", name, "operator"], operators[0]);
+    }
+  }, [form, step, name, operator, operators]);
   return (
     <Space align="start" wrap style={{ display: "flex", marginBottom: 8 }}>
       <Form.Item

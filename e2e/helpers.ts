@@ -51,11 +51,15 @@ export async function callError(
 /** Signs in through the page, in a fresh browser context. */
 export async function login(page: Page, account: string, password: string, lang = "en-US") {
   await page.goto("/signin");
-  await page.evaluate((l) => localStorage.setItem("NOCOBASE_LOCALE", l), lang);
   await page.getByPlaceholder("Username/Email").fill(account);
   await page.locator("input[type=password]").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => u.pathname.startsWith("/admin"));
+  // The sign-in resets the stored language, so choose it afterwards and reload.
+  if (lang !== "en-US") {
+    await page.evaluate((l) => localStorage.setItem("NOCOBASE_LOCALE", l), lang);
+    await page.reload();
+  }
 }
 
 /** Picks an option in the antd Select labelled `label` (inside `scope`). */

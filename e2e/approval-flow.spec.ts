@@ -80,16 +80,36 @@ test.beforeAll(async ({ request }) => {
     name: "order_lines",
     title: "Order lines",
     fields: [
-      { name: "name", type: "string", interface: "input", uiSchema: { title: "Name", type: "string", "x-component": "Input" } },
-      { name: "qty", type: "integer", interface: "integer", uiSchema: { title: "Qty", type: "number", "x-component": "InputNumber" } },
+      {
+        name: "name",
+        type: "string",
+        interface: "input",
+        uiSchema: { title: "Name", type: "string", "x-component": "Input" },
+      },
+      {
+        name: "qty",
+        type: "integer",
+        interface: "integer",
+        uiSchema: { title: "Qty", type: "number", "x-component": "InputNumber" },
+      },
     ],
   });
   await admin("collections:create", {
     name: "orders",
     title: "Orders",
     fields: [
-      { name: "code", type: "string", interface: "input", uiSchema: { title: "Code", type: "string", "x-component": "Input" } },
-      { name: "total", type: "double", interface: "number", uiSchema: { title: "Total", type: "number", "x-component": "InputNumber" } },
+      {
+        name: "code",
+        type: "string",
+        interface: "input",
+        uiSchema: { title: "Code", type: "string", "x-component": "Input" },
+      },
+      {
+        name: "total",
+        type: "double",
+        interface: "number",
+        uiSchema: { title: "Total", type: "number", "x-component": "InputNumber" },
+      },
     ],
   });
   await admin("collections/orders/fields:create", {
@@ -147,10 +167,14 @@ test("an administrator sets up a two-step line-item process", async ({ page }) =
   await finance.getByRole("button", { name: "Add condition" }).click();
   const antSelect = (id: string) => page.locator(".ant-select", { has: page.locator(`#${id}`) });
   await antSelect("steps_1_conditions_0_field").click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Total (total)" }).click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Total (total)" })
+    .click();
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   await antSelect("steps_1_conditions_0_operator").click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "at least" }).click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "at least" })
+    .click();
   await finance.getByPlaceholder("Value").fill("1000");
   await docShot(page, "process-steps");
   await drawer.getByRole("button", { name: "Next" }).click();
@@ -169,8 +193,10 @@ test("an administrator adds the approval blocks and actions to pages", async ({ 
 
   ordersUrl = await createPage(page, "Orders");
   await page.getByRole("button", { name: "Add block" }).first().hover();
+  await page.waitForTimeout(1500); // the menu fills in asynchronously
   await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
-  await page.getByRole("menuitem", { name: "Orders" }).last().click();
+  await page.waitForTimeout(1500);
+  await page.getByRole("menuitem", { name: "Orders", exact: true }).last().click();
   await page.mouse.move(5, 880);
   const fields = page.getByRole("button", { name: "Fields" }).first();
   for (const f of ["Code", "Total", "Approval status"]) await addFrom(page, fields, f);
@@ -198,18 +224,21 @@ test("an administrator adds the approval blocks and actions to pages", async ({ 
     await addFrom(page, popup.getByRole("button", { name: "Actions" }).last(), a);
   }
   await expect(popup.getByRole("button", { name: "Approve selected" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.locator(".ant-drawer-mask").last().click({ force: true }).catch(() => undefined);
+  await page.mouse.click(50, 700); // the dimmed area left of the drawer closes it
+  await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
 
   // A page listing the requests.
   approvalsUrl = await createPage(page, "Approvals");
+  await page.waitForTimeout(1500);
   await addFrom(page, page.getByRole("button", { name: "Add block" }).first(), "Approval requests");
   await expect(page.getByTestId("mhd-requests-list")).toBeVisible();
 
   // The design is saved: it is all there after a reload.
   await page.goto(ordersUrl);
   await expect(page.getByRole("columnheader", { name: "Approval status" })).toBeVisible();
-  await expect(orderRow(page, "PO-100").getByRole("button", { name: "Submit for approval" })).toBeVisible();
+  await expect(
+    orderRow(page, "PO-100").getByRole("button", { name: "Submit for approval" }),
+  ).toBeVisible();
 });
 
 test("the requester submits an order, which locks it", async ({ browser, request }) => {
@@ -245,7 +274,9 @@ test("the manager approves two lines and rejects one", async ({ browser }) => {
   await popup.getByRole("button", { name: "Approve selected" }).click();
   await expect(page.getByTestId("mhd-bulk-dialog")).toContainText("Items: 2");
   await page.getByTestId("mhd-bulk-confirm").click();
-  await expect(popup.getByTestId("mhd-timeline").first()).toContainText("Items approved at Manager: 2");
+  await expect(popup.getByTestId("mhd-timeline").first()).toContainText(
+    "Items approved at Manager: 2",
+  );
 
   await selectRow(row("Gaming chair"));
   await popup.getByRole("button", { name: "Reject selected" }).click();
@@ -287,11 +318,18 @@ test("finance approves from the list; the order is partially approved and stays 
   ).toBe("RECORD_LOCKED");
 });
 
-test("a returned order is resubmitted by its requester, in Arabic", async ({ browser, request }) => {
+test("a returned order is resubmitted by its requester, in Arabic", async ({
+  browser,
+  request,
+}) => {
   const requesterToken = await signIn(request, USERS.requester.username, PASSWORD);
-  const processes = await call<Array<{ id: number }>>(request, adminToken, "mhdApprovals:listProcesses");
+  const processes = await call<Array<{ id: number }>>(
+    request,
+    adminToken,
+    "mhdApprovals:listProcesses",
+  );
   const submitted = await call<{ id: number }>(request, requesterToken, "mhdApprovals:submit", {
-    processId: processes[0]!.id,
+    processId: processes[0]?.id,
     sourceKey: orderIds["PO-200"],
   });
 

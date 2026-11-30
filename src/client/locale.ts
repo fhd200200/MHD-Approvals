@@ -60,7 +60,7 @@ export const AR: Record<string, string> = {
   Field: "الحقل",
   Operator: "المعامل",
   Value: "القيمة",
-  "Separate values with commas": "افصل القيم بفواصل",
+  "Type a value and press Enter": "اكتب قيمة واضغط Enter",
   "Notification channel": "قناة الإشعارات",
   "No notifications": "بدون إشعارات",
   "Reviewers are notified when their step starts; the initiator when the request is completed or returned.":

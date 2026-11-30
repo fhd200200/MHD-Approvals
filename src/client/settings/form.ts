@@ -53,7 +53,8 @@ export interface FormStep {
   reviewerSource: "users" | "field";
   reviewerIds: string[];
   reviewerField?: string;
-  conditions: Array<{ field?: string; operator: Operator; value?: string }>;
+  /** `value` for single-value operators; `values` (one entry per item) for `in` / `notIn`. */
+  conditions: Array<{ field?: string; operator: Operator; value?: string; values?: string[] }>;
 }
 
 let counter = 0;
@@ -89,10 +90,19 @@ export function emptyForm(): FormValues {
   };
 }
 
-function valueToText(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  return String(value);
+/** Operators offered for a field: lists of booleans are not supported by the server. */
+export function operatorsFor(fieldType: string | undefined): readonly Operator[] {
+  return fieldType === "boolean" ? OPERATORS.filter((op) => !LIST_VALUE.includes(op)) : OPERATORS;
+}
+
+function conditionToForm(c: { field: string; operator: string; value?: unknown }) {
+  const operator = c.operator as Operator;
+  if (Array.isArray(c.value)) return { field: c.field, operator, values: c.value.map(String) };
+  return {
+    field: c.field,
+    operator,
+    value: c.value === undefined || c.value === null ? undefined : String(c.value),
+  };
 }
 
 /** A saved process as form values (nulls become empty, ids become strings). */
@@ -113,11 +123,7 @@ export function toFormValues(row: ProcessRow): FormValues {
       reviewerSource: s.reviewerField ? "field" : "users",
       reviewerIds: (s.reviewerIds ?? []).map(String),
       reviewerField: s.reviewerField,
-      conditions: (s.conditions ?? []).map((c) => ({
-        field: c.field,
-        operator: c.operator as Operator,
-        value: valueToText(c.value),
-      })),
+      conditions: (s.conditions ?? []).map(conditionToForm),
     })),
     notificationChannel: row.notificationChannel ?? undefined,
     lockAfterApproval: row.lockAfterApproval,
@@ -125,15 +131,20 @@ export function toFormValues(row: ProcessRow): FormValues {
   };
 }
 
-function convert(text: string, field: MetadataField | undefined): string | number | boolean {
+function convertListItem(text: string, field: MetadataField | undefined): string | number {
   const trimmed = text.trim();
   if (field && NUMERIC.has(field.type) && trimmed !== "" && !Number.isNaN(Number(trimmed))) {
     return Number(trimmed);
   }
+  return trimmed;
+}
+
+function convert(text: string, field: MetadataField | undefined): string | number | boolean {
+  const trimmed = text.trim();
   if (field?.type === "boolean" && (trimmed === "true" || trimmed === "false")) {
     return trimmed === "true";
   }
-  return trimmed;
+  return convertListItem(trimmed, field);
 }
 
 const blankToUndefined = (value: string | undefined) => {
@@ -172,11 +183,9 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
           if (NO_VALUE.includes(c.operator))
             return { field: c.field as string, operator: c.operator };
           if (LIST_VALUE.includes(c.operator)) {
-            const items = (c.value ?? "")
-              .split(",")
-              .map((v) => v.trim())
-              .filter(Boolean)
-              .map((v) => convert(v, field) as string | number);
+            const items = (c.values ?? [])
+              .filter((v) => v.trim() !== "")
+              .map((v) => convertListItem(v, field));
             return { field: c.field as string, operator: c.operator, value: items };
           }
           return {

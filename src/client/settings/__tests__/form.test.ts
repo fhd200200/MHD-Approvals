@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { MetadataField, ProcessRow } from "../../api";
-import { emptyForm, emptyStep, fieldChoices, toFormValues, toProcessInput } from "../form";
+import {
+  emptyForm,
+  emptyStep,
+  fieldChoices,
+  operatorsFor,
+  toFormValues,
+  toProcessInput,
+} from "../form";
 
 const field = (name: string, type: string, target: string | null = null): MetadataField => ({
   name,
@@ -63,7 +70,7 @@ describe("process form conversion", () => {
     expect(form.initiatorUserIds).toEqual(["7"]);
     expect(form.steps[0]!.reviewerSource).toBe("field");
     expect(form.steps[1]!.reviewerIds).toEqual(["8", "9"]);
-    expect(form.steps[1]!.conditions[1]!.value).toBe("A, B");
+    expect(form.steps[1]!.conditions[1]!.values).toEqual(["A", "B"]);
 
     expect(toProcessInput(form, fields)).toEqual({
       title: "Purchase order",
@@ -97,6 +104,28 @@ describe("process form conversion", () => {
     });
   });
 
+  it("keeps commas inside list values", () => {
+    const saved = structuredClone(row);
+    saved.steps[1]!.conditions = [
+      { field: "code", operator: "in", value: ["North, East", "West"] },
+    ];
+    const form = toFormValues(saved);
+    expect(form.steps[1]!.conditions[0]).toEqual({
+      field: "code",
+      operator: "in",
+      values: ["North, East", "West"],
+    });
+    expect(toProcessInput(form, fields).steps[1]!.conditions).toEqual([
+      { field: "code", operator: "in", value: ["North, East", "West"] },
+    ]);
+  });
+
+  it("offers no list operators for boolean fields", () => {
+    expect(operatorsFor("boolean")).not.toContain("in");
+    expect(operatorsFor("boolean")).not.toContain("notIn");
+    expect(operatorsFor("string")).toContain("in");
+  });
+
   it("sends only the chosen reviewer source and drops the items field for whole records", () => {
     const form = toFormValues(row);
     form.mode = "record";
@@ -117,7 +146,8 @@ describe("process form conversion", () => {
     const form = emptyForm();
     form.steps[0]!.conditions = [
       { field: "total", operator: "gt", value: " 10.5 " },
-      { field: "total", operator: "in", value: "1, 2,,3" },
+      { field: "total", operator: "in", values: ["1", " 2", "", "3"] },
+      { field: "urgent", operator: "in", values: ["true"] },
       { field: "urgent", operator: "eq", value: "true" },
       { field: "code", operator: "eq", value: "007" },
       { field: "code", operator: "empty", value: "ignored" },
@@ -126,6 +156,7 @@ describe("process form conversion", () => {
     expect(toProcessInput(form, fields).steps[0]!.conditions).toEqual([
       { field: "total", operator: "gt", value: 10.5 },
       { field: "total", operator: "in", value: [1, 2, 3] },
+      { field: "urgent", operator: "in", value: ["true"] },
       { field: "urgent", operator: "eq", value: true },
       { field: "code", operator: "eq", value: "007" },
       { field: "code", operator: "empty" },

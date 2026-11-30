@@ -20,7 +20,7 @@ import { NS } from "../locale";
 import {
   LIST_VALUE,
   NO_VALUE,
-  OPERATORS,
+  operatorsFor,
   emptyForm,
   emptyStep,
   fieldChoices,
@@ -284,7 +284,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
                     onRemove={() => remove(stepField.name)}
                     userOptions={userOptions}
                     reviewerFields={fieldOptions(choices.reviewerFields)}
-                    conditionFields={fieldOptions(choices.conditionFields)}
+                    conditionFields={choices.conditionFields.map((f) => ({
+                      value: f.name,
+                      label: `${f.title} (${f.name})`,
+                      type: f.type,
+                    }))}
                   />
                 ))}
                 <Form.ErrorList errors={errors} />
@@ -348,7 +352,7 @@ interface StepCardProps {
   onRemove: () => void;
   userOptions: Array<{ value: string; label: string }>;
   reviewerFields: Array<{ value: string; label: string }>;
-  conditionFields: Array<{ value: string; label: string }>;
+  conditionFields: Array<{ value: string; label: string; type: string }>;
 }
 
 function StepCard({
@@ -452,7 +456,7 @@ function ConditionRow({
 }: {
   step: number;
   name: number;
-  fields: Array<{ value: string; label: string }>;
+  fields: Array<{ value: string; label: string; type: string }>;
   onRemove: () => void;
 }) {
   const { t } = useTranslation(NS);
@@ -460,6 +464,10 @@ function ConditionRow({
   const operator = Form.useWatch(["steps", step, "conditions", name, "operator"], form) as
     | Operator
     | undefined;
+  const fieldName = Form.useWatch(["steps", step, "conditions", name, "field"], form) as
+    | string
+    | undefined;
+  const operators = operatorsFor(fields.find((f) => f.value === fieldName)?.type);
   return (
     <Space align="start" wrap style={{ display: "flex", marginBottom: 8 }}>
       <Form.Item
@@ -478,20 +486,24 @@ function ConditionRow({
       <Form.Item name={[name, "operator"]} noStyle>
         <Select
           style={{ width: 170 }}
-          options={OPERATORS.map((op) => ({ value: op, label: t(OPERATOR_LABELS[op]) }))}
+          options={operators.map((op) => ({ value: op, label: t(OPERATOR_LABELS[op]) }))}
         />
       </Form.Item>
-      {!(operator && NO_VALUE.includes(operator)) && (
-        <Form.Item name={[name, "value"]} noStyle>
-          <Input
-            style={{ width: 200 }}
-            placeholder={
-              operator && LIST_VALUE.includes(operator)
-                ? t("Separate values with commas")
-                : t("Value")
-            }
+      {operator && LIST_VALUE.includes(operator) ? (
+        <Form.Item name={[name, "values"]} noStyle>
+          <Select
+            mode="tags"
+            open={false}
+            style={{ width: 240 }}
+            placeholder={t("Type a value and press Enter")}
           />
         </Form.Item>
+      ) : (
+        !(operator && NO_VALUE.includes(operator)) && (
+          <Form.Item name={[name, "value"]} noStyle>
+            <Input style={{ width: 200 }} placeholder={t("Value")} />
+          </Form.Item>
+        )
       )}
       <Button type="link" danger onClick={onRemove}>
         {t("Delete")}

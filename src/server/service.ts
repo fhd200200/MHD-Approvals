@@ -261,7 +261,10 @@ export class ApprovalService {
 
   // ---------------------------------------------------------------- submission
 
-  private isInitiator(actor: Actor, process: ProcessRow): boolean {
+  private isInitiator(
+    actor: { userId: UserId; roleNames: string[] },
+    process: ProcessRow,
+  ): boolean {
     const { userIds = [], roleNames = [] } = process.initiators ?? {};
     if (userIds.length === 0 && roleNames.length === 0) return true;
     return (
@@ -292,31 +295,50 @@ export class ApprovalService {
     actor: Actor,
     input: { processId: number; sourceKey: string | number; comment?: string },
   ) {
-    return this.submitFor({ userId: actor.userId, checks: actor }, input);
+    return this.submitFor(
+      { userId: actor.userId, roleNames: actor.roleNames, checks: actor },
+      input,
+    );
   }
 
   /**
    * Submission by a workflow ("Submit for approval" node): the workflow, configured by
-   * an administrator, names the initiator. Initiator rules and the initiator's record
-   * permissions are not checked; everything else (locks, history, reviewers) is.
+   * an administrator, names the initiator. The process's initiator rules apply to that
+   * user; their record permissions are not checked (there is no request context to
+   * evaluate their role's data scope in). Locks, history and reviewers apply as usual.
    */
   async submitAsSystem(
     initiatorId: UserId,
     input: { processId: number; sourceKey: string | number; comment?: string },
     transaction?: Transaction,
   ) {
-    const user = await this.db.getModel("users").findOne({
-      where: { id: initiatorId },
-      attributes: ["id"],
+    if (!/^\d+$/.test(initiatorId)) {
+      throw new ApprovalError("INVALID_INPUT", "The initiator must be a user id.");
+    }
+    const user = await this.db.getRepository("users").findOne({
+      filterByTk: initiatorId,
+      appends: ["roles"],
       ...(transaction ? { transaction } : {}),
     });
     if (!user) throw new ApprovalError("INVALID_INPUT", "The initiator user does not exist.");
-    return this.submitFor({ userId: String(user.get("id")), checks: null }, input, transaction);
+    const roles = (user.get("roles") as Model[] | undefined) ?? [];
+    return this.submitFor(
+      {
+        userId: String(user.get("id")),
+        roleNames: roles.map((r) => r.get("name") as string),
+        checks: null,
+      },
+      input,
+      transaction,
+    );
   }
 
-  /** `checks: null` skips the initiator and visibility checks (trusted, server-side callers). */
+  /**
+   * Initiator rules always apply to `who`. `checks: null` skips the record visibility
+   * checks (trusted, server-side callers without a request context).
+   */
   private async submitFor(
-    who: { userId: UserId; checks: Actor | null },
+    who: { userId: UserId; roleNames: string[]; checks: Actor | null },
     input: { processId: number; sourceKey: string | number; comment?: string },
     outer?: Transaction,
   ) {
@@ -332,8 +354,13 @@ export class ApprovalService {
       if (!isSourceCollection(collection)) {
         throw new ApprovalError("INVALID_PROCESS", "The process collection no longer exists.");
       }
-      if (actor && !this.isInitiator(actor, process)) {
-        throw new ApprovalError("NOT_ELIGIBLE", "You are not allowed to submit with this process.");
+      if (!this.isInitiator(who, process)) {
+        throw new ApprovalError(
+          "NOT_ELIGIBLE",
+          actor
+            ? "You are not allowed to submit with this process."
+            : "The initiator is not allowed to submit with this process.",
+        );
       }
       const pk = primaryKey(collection);
       if (actor) {

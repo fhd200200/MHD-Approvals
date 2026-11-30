@@ -162,6 +162,6 @@ Trigger context (`{{$context.*}}`):
 
 Config (variables allowed): `processId`, `sourceKey`, `initiatorId`, `comment?`.
 
-- The workflow is configured by an administrator, so the node does not check the initiator rules or the initiator's permissions on the record. Locks, the resubmission policy and reviewer resolution apply as usual.
+- The process's initiator rules (`initiators`) apply to `initiatorId`, through the user's id and roles; otherwise the job fails with `NOT_ELIGIBLE`. The initiator's permissions on the record are not checked, because a workflow has no request context in which to evaluate the role's data scope. Locks, the resubmission policy and reviewer resolution apply as usual.
 - In a synchronous workflow the node joins the workflow's transaction.
 - Result: `{ id, status, version }`. An approval error (for example `SUBMISSION_ACTIVE` or `RECORD_LOCKED`) fails the job, with `{ code, message }` as the job result.

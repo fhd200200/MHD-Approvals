@@ -336,6 +336,51 @@ describe("workflow integration", () => {
     expect(res.status).toBe(400);
   });
 
+  it("applies the process's initiator rules to workflow submissions", async () => {
+    const root = await w.as("root");
+    const restricted = async (initiators: { userIds?: string[]; roleNames?: string[] }) => {
+      const saved = await call(root, "saveProcess", {
+        values: {
+          title: `Restricted ${JSON.stringify(initiators)}`,
+          collectionName: "orders",
+          mode: "record",
+          titleField: "code",
+          initiators: { userIds: [], roleNames: [], ...initiators },
+          steps: [{ id: "s", title: "S", agreement: "all", reviewerIds: [idOf(w.users.fin1)] }],
+          lockAfterApproval: false,
+        },
+      });
+      expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+      return (saved.data as { id: number }).id;
+    };
+    const bobOnly = await restricted({ userIds: [idOf(w.users.bob)] });
+    const staffRole = await restricted({ roleNames: ["staff"] });
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, { code: "PO-W3", total: 1, managerId: managerId() });
+
+    await expect(
+      plugin.service.submitAsSystem(idOf(w.users.alice), {
+        processId: bobOnly,
+        sourceKey: order.id,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_ELIGIBLE" });
+    await expect(
+      plugin.service.submitAsSystem(idOf(w.users.outsider), {
+        processId: staffRole,
+        sourceKey: order.id,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_ELIGIBLE" });
+    await expect(
+      plugin.service.submitAsSystem("999999", { processId: staffRole, sourceKey: order.id }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    // Alice has the "staff" role.
+    const ok = await plugin.service.submitAsSystem(idOf(w.users.alice), {
+      processId: staffRole,
+      sourceKey: order.id,
+    });
+    expect(ok.status).toBe("in_review");
+  });
+
   it("submits a record for approval from a workflow node", async () => {
     const workflows = w.app.db.getRepository("workflows");
     const workflow = await workflows.create({

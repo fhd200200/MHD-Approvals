@@ -1,6 +1,6 @@
 {
   "name": "@mhd/plugin-approvals",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-beta.1",
   "private": true,
   "displayName": "MHD Approvals",
   "displayName.ar-EG": "اعتمادات MHD",
@@ -10,12 +10,10 @@
   "types": "./dist/server/index.d.ts",
   "files": [
     "dist",
+    "!dist/**/*.map",
     "client.js",
-    "client.d.ts",
     "client-v2.js",
-    "client-v2.d.ts",
     "server.js",
-    "server.d.ts",
     "README.md",
     "LICENSE"
   ],
@@ -34,16 +32,14 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "test:integration": "vitest run -c vitest.integration.config.mts",
     "test:mysql": "DB_DIALECT=mysql DB_PORT=3306 vitest run -c vitest.integration.config.mts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "package": "node scripts/package.mjs"
   },
   "nocobase": {
     "supportedVersions": [
       "2.x"
     ],
     "minVersion": "2.2.0"
-  },
-  "dependencies": {
-    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -82,7 +78,8 @@
     "react-dom": "^18.3.1",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.35.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "xlsx": "npm:xlsx@0.18.5"

@@ -18,3 +18,4 @@ graphify-out/.graphify_root
 # Playwright
 test-results/
 playwright-report/
+release/

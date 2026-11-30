@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prepares a NocoBase 2.2.53 app with this plugin for the browser tests, on a fresh
+# Prepares a NocoBase 2.2.53 app with this plugin (installed from the release archive,
+# as Plugin Manager would) for the browser tests, on a fresh
 # database, and starts it in the background.
 #
 #   scripts/e2e-app.sh <app-dir>
@@ -36,14 +37,15 @@ if [ ! -d "$APP_DIR/node_modules" ]; then
   (cd "$APP_DIR" && yarn install --network-timeout 600000)
 fi
 
-(cd "$ROOT" && npm run build)
+# The release archive, so the tests exercise exactly what users install.
+(cd "$ROOT" && npm run package)
+TGZ=$(ls "$ROOT"/release/*.tgz)
 
 cd "$APP_DIR"
 yarn nocobase install -f
 PLUGIN_DIR=storage/plugins/@mhd/plugin-approvals
 rm -rf "$PLUGIN_DIR" && mkdir -p "$PLUGIN_DIR"
-# Copied, not linked: NocoBase resolves the plugin from its own storage.
-cp -r "$ROOT/package.json" "$ROOT/server.js" "$ROOT/client.js" "$ROOT/client-v2.js" "$ROOT/dist" "$PLUGIN_DIR/"
+tar -xzf "$TGZ" -C "$PLUGIN_DIR" --strip-components=1
 yarn nocobase pm enable @mhd/plugin-approvals
 
 nohup yarn start > "$APP_DIR/e2e-app.log" 2>&1 &

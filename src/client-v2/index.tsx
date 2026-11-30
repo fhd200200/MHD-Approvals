@@ -1,22 +1,33 @@
 import { Plugin } from "@nocobase/client-v2";
-import { SettingsPage, SpikeBlockModel, SpikeSelectedActionModel } from "../client/models";
+import React from "react";
+import { ApprovalsApi } from "../client/api";
+import { Direction } from "../client/Direction";
+import { NS, registerLocale } from "../client/locale";
+import { SpikeBlockModel, SpikeSelectedActionModel } from "../client/models";
+import { ProcessesPage } from "../client/settings/ProcessesPage";
 
 /** Plugin for the standalone client-v2 application. */
 export default class MhdApprovalsClientV2 extends Plugin {
   override async load() {
+    registerLocale(this.app.i18n);
+    const api = new ApprovalsApi(this.app.apiClient);
     this.flowEngine.registerModels({ SpikeBlockModel, SpikeSelectedActionModel });
     this.pluginSettingsManager.addMenuItem({
       key: "mhd-approvals",
-      title: "MHD Approvals",
+      title: this.app.i18n.t("MHD Approvals", { ns: NS }),
       icon: "AuditOutlined",
       aclSnippet: "pm.mhd-approvals.configure",
     });
     this.pluginSettingsManager.addPageTabItem({
       menuKey: "mhd-approvals",
       key: "index",
-      title: "Processes",
+      title: this.app.i18n.t("Approval processes", { ns: NS }),
       aclSnippet: "pm.mhd-approvals.configure",
-      Component: SettingsPage,
+      Component: () => (
+        <Direction>
+          <ProcessesPage api={api} />
+        </Direction>
+      ),
     });
   }
 }

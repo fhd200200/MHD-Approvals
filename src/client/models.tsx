@@ -38,5 +38,3 @@ SpikeSelectedActionModel.registerFlow({
     },
   },
 });
-
-export const SettingsPage = () => <div data-testid="mhd-spike-settings">spike-settings</div>;

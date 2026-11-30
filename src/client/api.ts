@@ -120,12 +120,33 @@ export interface RequestDetail {
   }>;
   items: Array<{ key: string; status: string }>;
   events: RequestEvent[];
+  /** Values captured at submission, limited to what the reader may view now. */
+  snapshot: {
+    record: Record<string, unknown>;
+    items: Array<{ key: string; values: Record<string, unknown> }>;
+  };
   permissions: {
     decidableItemKeys: string[];
     canReturn: boolean;
     canWithdraw: boolean;
     canResubmit: boolean;
   };
+}
+
+export type ListView = "pending" | "mine" | "involved" | "all";
+
+export interface RequestRow {
+  id: number;
+  processTitle: string;
+  mode: "record" | "items";
+  sourceCollection: string;
+  sourceKey: string;
+  title: string;
+  status: RequestStatus;
+  currentStepTitle: string | null;
+  initiator: UserRef;
+  createdAt: string;
+  completedAt: string | null;
 }
 
 export type ActionResult = { id: number; status: RequestStatus; version: number };
@@ -150,6 +171,22 @@ export function toApiError(error: unknown): ApiError {
  */
 export class ApprovalsApi {
   constructor(private readonly client: RequestClient) {}
+
+  /** A list action: rows and the total count. */
+  async callList<T>(action: string, values: unknown): Promise<{ rows: T[]; count: number }> {
+    try {
+      const res = await this.client.request({
+        url: `mhdApprovals:${action}`,
+        method: "post",
+        data: values,
+        skipNotify: true,
+      });
+      const meta = (res.data?.meta ?? {}) as { count?: number };
+      return { rows: (res.data?.data ?? []) as T[], count: meta.count ?? 0 };
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
 
   async call<T>(action: string, values: unknown = {}): Promise<T> {
     try {
@@ -181,6 +218,13 @@ export class ApprovalsApi {
       "statuses",
       { collectionName, sourceKeys },
     );
+  list = (view: ListView, page: number, pageSize: number, status?: RequestStatus[]) =>
+    this.callList<RequestRow>("list", {
+      view,
+      page,
+      pageSize,
+      ...(status?.length ? { status } : {}),
+    });
   get = (requestId: number) => this.call<RequestDetail>("get", { requestId });
   decide = (
     requestId: number,

@@ -11,7 +11,7 @@ import {
   STATUS_COLOR,
   type ReviewAction,
 } from "./logic";
-import { notifyChanged, useRecordRequest } from "./useRecordRequest";
+import { hasTarget, notifyChanged, useRequest } from "./useRecordRequest";
 
 const ACTION_TEXT: Record<ReviewAction, string> = {
   approve: "Approve",
@@ -119,17 +119,20 @@ export function ReviewActions({
   api,
   collectionName,
   sourceKey,
+  requestId,
 }: {
   api: ApprovalsApi;
   collectionName?: string;
   sourceKey?: string | number;
+  /** Shows this request instead of the record's latest one. */
+  requestId?: number;
 }) {
   const { t } = useTranslation(NS);
   const { message } = App.useApp();
-  const { detail, error } = useRecordRequest(api, collectionName, sourceKey);
+  const { detail, error } = useRequest(api, { requestId, collectionName, sourceKey });
   const [action, setAction] = useState<ReviewAction | null>(null);
 
-  if (!collectionName || sourceKey === undefined) {
+  if (!hasTarget({ requestId, collectionName, sourceKey })) {
     return <Alert type="info" message={t("Add this block inside a record's popup.")} />;
   }
   if (error) return <Alert type="error" showIcon message={error.message} />;

@@ -5,12 +5,15 @@ import { Direction } from "./Direction";
 import { NS, registerLocale } from "./locale";
 import {
   ApprovalActionsBlockModel,
+  ApprovalRequestsBlockModel,
   ApprovalTimelineBlockModel,
   ApprovalStatusColumnModel,
   ApproveSelectedActionModel,
   RejectSelectedActionModel,
   SubmitForApprovalActionModel,
 } from "./models";
+import { REQUEST_ROUTE } from "./requests/paths";
+import { RequestPage } from "./requests/RequestPage";
 import { ProcessesPage } from "./settings/ProcessesPage";
 
 /** Plugin for NocoBase's main application, which hosts the flow-engine pages. */
@@ -20,11 +23,21 @@ export default class MhdApprovalsClient extends Plugin {
     const api = new ApprovalsApi(this.app.apiClient);
     this.app.flowEngine.registerModels({
       ApprovalActionsBlockModel,
+      ApprovalRequestsBlockModel,
       ApprovalTimelineBlockModel,
       ApprovalStatusColumnModel,
       ApproveSelectedActionModel,
       RejectSelectedActionModel,
       SubmitForApprovalActionModel,
+    });
+    // Request page; server notifications link here.
+    this.app.router.add("admin.mhd-approvals-request", {
+      path: REQUEST_ROUTE,
+      Component: () => (
+        <Direction>
+          <RequestPage api={api} />
+        </Direction>
+      ),
     });
     this.app.pluginSettingsManager.add("mhd-approvals", {
       title: this.app.i18n.t("MHD Approvals", { ns: NS }),

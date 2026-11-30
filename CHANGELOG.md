@@ -6,6 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- "Approval requests" block (tabs: waiting for me, submitted by me, involving me, and all for users with `listAll`), and the request page at `/admin/mhd-approvals/requests/:id` that server notifications link to: status, actions, submitted values, line items with their status, and the timeline.
 - "Approval status" table column (one `statuses` call per table, refreshed after approval actions), and "Approve selected" / "Reject selected" actions for a record's items table: they decide the selected line items the reader may decide and say how many were skipped.
 - "Approval actions" and "Approval timeline" blocks for a record's popup: the request's status and current step, Approve / Reject / Return for changes / Withdraw (from the server's permissions, with a comment, required for reject and return), and the history of the request. Every block showing the request reloads after an action.
 - "Submit for approval" record action (table rows and details blocks): shows the processes the user can submit with, or why the record cannot be submitted, and takes an optional comment.

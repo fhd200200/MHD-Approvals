@@ -22,6 +22,7 @@ const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
   items: [],
   events: [],
   permissions: { decidableItemKeys: [], canReturn: false, canWithdraw: false, canResubmit: false },
+  snapshot: { record: {}, items: [] },
   ...over,
 });
 const perms = (p: Partial<RequestDetail["permissions"]>) => ({

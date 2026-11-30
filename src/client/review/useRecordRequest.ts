@@ -15,23 +15,44 @@ export interface RecordRequestState {
   reload: () => Promise<void>;
 }
 
+/** A request by id, or the latest request of a record. */
+export interface RequestTarget {
+  requestId?: number;
+  collectionName?: string;
+  sourceKey?: string | number;
+}
+
+/** Whether the target names a request (by id or by record). */
+export function hasTarget(t: RequestTarget): boolean {
+  return t.requestId !== undefined || (!!t.collectionName && t.sourceKey !== undefined);
+}
+
 /** The latest approval request of a record, reloaded whenever an approval action happens. */
 export function useRecordRequest(
   api: ApprovalsApi,
   collectionName: string | undefined,
   sourceKey: string | number | undefined,
 ): RecordRequestState {
+  return useRequest(api, { collectionName, sourceKey });
+}
+
+/** A request (by id or by record), reloaded whenever an approval action happens. */
+export function useRequest(api: ApprovalsApi, target: RequestTarget): RecordRequestState {
+  const { requestId, collectionName, sourceKey } = target;
   const [detail, setDetail] = useState<RequestDetail | null | undefined>(undefined);
   const [error, setError] = useState<ApiError | null>(null);
 
   const reload = useCallback(async () => {
-    if (!collectionName || sourceKey === undefined || sourceKey === null) {
-      setDetail(null);
-      return;
-    }
     try {
-      const { latest } = await api.eligibility(collectionName, sourceKey);
-      setDetail(latest ? await api.get(latest.id) : null);
+      if (requestId !== undefined) {
+        setDetail(await api.get(requestId));
+      } else if (!collectionName || sourceKey === undefined || sourceKey === null) {
+        setDetail(null);
+        return;
+      } else {
+        const { latest } = await api.eligibility(collectionName, sourceKey);
+        setDetail(latest ? await api.get(latest.id) : null);
+      }
       setError(null);
     } catch (e) {
       const err = e as ApiError;
@@ -41,7 +62,7 @@ export function useRecordRequest(
         setError(null);
       } else setError(err);
     }
-  }, [api, collectionName, sourceKey]);
+  }, [api, requestId, collectionName, sourceKey]);
 
   useEffect(() => {
     void reload();

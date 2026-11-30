@@ -5,12 +5,15 @@ import { Direction } from "../client/Direction";
 import { NS, registerLocale } from "../client/locale";
 import {
   ApprovalActionsBlockModel,
+  ApprovalRequestsBlockModel,
   ApprovalTimelineBlockModel,
   ApprovalStatusColumnModel,
   ApproveSelectedActionModel,
   RejectSelectedActionModel,
   SubmitForApprovalActionModel,
 } from "../client/models";
+import { REQUEST_ROUTE } from "../client/requests/paths";
+import { RequestPage } from "../client/requests/RequestPage";
 import { ProcessesPage } from "../client/settings/ProcessesPage";
 
 /** Plugin for the standalone client-v2 application. */
@@ -20,11 +23,21 @@ export default class MhdApprovalsClientV2 extends Plugin {
     const api = new ApprovalsApi(this.app.apiClient);
     this.flowEngine.registerModels({
       ApprovalActionsBlockModel,
+      ApprovalRequestsBlockModel,
       ApprovalTimelineBlockModel,
       ApprovalStatusColumnModel,
       ApproveSelectedActionModel,
       RejectSelectedActionModel,
       SubmitForApprovalActionModel,
+    });
+    // Request page; server notifications link here.
+    this.router.add("admin.mhd-approvals-request", {
+      path: REQUEST_ROUTE,
+      Component: () => (
+        <Direction>
+          <RequestPage api={api} />
+        </Direction>
+      ),
     });
     this.pluginSettingsManager.addMenuItem({
       key: "mhd-approvals",

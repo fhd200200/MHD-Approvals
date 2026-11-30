@@ -275,6 +275,49 @@ describe("notifications", () => {
     }
   });
 
+  it("keeps the retry time when a lease renewal is still running as the delivery fails", async () => {
+    await plugin.outbox.stop();
+    try {
+      const logger = { warn: () => {}, error: () => {} };
+      const node = new Outbox(w.app.db, logger, { leaseMs: 60_000, retryBaseMs: 1_000 });
+      // Hold the renewal's UPDATE until the handler has returned "retry".
+      let releaseRenewal!: () => void;
+      const renewalHeld = new Promise<void>((resolve) => (releaseRenewal = resolve));
+      const original = (node as unknown as { renewLease: (id: number, a: number) => Promise<void> })
+        .renewLease;
+      (node as unknown as { renewLease: unknown }).renewLease = async (id: number, a: number) => {
+        await renewalHeld;
+        return original.call(node, id, a);
+      };
+      (node as unknown as { options: { leaseMs: number } }).options.leaseMs = 60;
+      node.handle("notify", async () => {
+        await new Promise((r) => setTimeout(r, 100));
+        setTimeout(releaseRenewal, 50);
+        return { status: "retry" as const, reason: "try later" };
+      });
+      const row = await w.app.db.getModel("mhdApprovalOutbox").create({
+        requestId: 0,
+        kind: "notify",
+        event: "test",
+        payload: {},
+        status: "pending",
+        attempts: 0,
+        availableAt: new Date(Date.now() - 1000),
+      });
+      const started = Date.now();
+      await node.flush();
+      // Give a late renewal time to land before reading the row.
+      await new Promise((r) => setTimeout(r, 300));
+      await row.reload();
+      expect(row.get("status")).toBe("pending");
+      // Due after the retry backoff (1 s), not after a renewed 60 ms lease.
+      const due = (row.get("availableAt") as Date).getTime() - started;
+      expect(due).toBeGreaterThanOrEqual(1_000);
+    } finally {
+      plugin.outbox.start();
+    }
+  });
+
   it("delivers each row once when two passes race", async () => {
     await submitOrder("PO-N6");
     await Promise.all([plugin.outbox.flush(), plugin.outbox.flush(), plugin.outbox.flush()]);

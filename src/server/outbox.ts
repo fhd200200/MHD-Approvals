@@ -206,9 +206,14 @@ export class Outbox {
       result = { status: "failed", reason: `No handler for "${entry.kind}" deliveries.` };
     } else {
       // Keep the lease while the handler runs, so no other node claims the row meanwhile.
+      // At most one renewal in flight; it must finish before the result is written, or it
+      // could overwrite the retry time with a new lease.
+      let renewing: Promise<void> | null = null;
       const renew = setInterval(
         () => {
-          void this.renewLease(entry.id, attempts);
+          renewing ??= this.renewLease(entry.id, attempts).finally(() => {
+            renewing = null;
+          });
         },
         Math.max(Math.floor(this.options.leaseMs / 3), 10),
       );
@@ -221,6 +226,7 @@ export class Outbox {
         };
       } finally {
         clearInterval(renew);
+        await renewing;
       }
     }
 

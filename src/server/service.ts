@@ -20,6 +20,7 @@ import {
   startRequest,
   stepOutcome,
   submissionPolicy,
+  userIdsFrom,
   withdrawRequest,
   type EngineState,
   type FrozenStep,
@@ -46,7 +47,7 @@ import { formatNumber, numberPeriod } from "../shared/numbering";
 import { fromEngine } from "./effects";
 import { parentMarker } from "./guards";
 import { ApprovalStore } from "./store";
-import type { ProcessInput } from "./validation";
+import type { ProcessInput, ProcessMatrix } from "./validation";
 
 type Data = Record<string, unknown>;
 
@@ -64,11 +65,25 @@ interface ProcessRow {
   notificationChannel?: string | null;
   customPage: boolean;
   numberFormat?: string | null;
+  matrix?: ProcessMatrix | null;
   enabled: boolean;
   revision: number;
 }
 
 const plain = (row: Model) => row.get({ plain: true }) as Data;
+
+/** The choices of a select-like field, as `{ enum: [{ value, label }] }` (or nothing). */
+function choicesOf(uiSchema: Data | undefined): {
+  enum?: Array<{ value: unknown; label: string }>;
+} {
+  const list = uiSchema?.enum;
+  if (!Array.isArray(list)) return {};
+  return {
+    enum: list
+      .filter((o): o is Data => !!o && typeof o === "object" && "value" in o)
+      .map((o) => ({ value: o.value, label: String(o.label ?? o.value) })),
+  };
+}
 
 export class ApprovalService {
   readonly store: ApprovalStore;
@@ -201,6 +216,7 @@ export class ApprovalService {
           interface: (f.options.interface as string | undefined) ?? null,
           title: ((f.options.uiSchema as Data | undefined)?.title as string | undefined) ?? f.name,
           target: isAssociation(f) ? (f.target as string) : null,
+          ...choicesOf(f.options.uiSchema as Data | undefined),
         })),
     }));
     const [users, roles] = await Promise.all([
@@ -410,7 +426,8 @@ export class ApprovalService {
       });
       if (!record) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
       const data = record.toJSON() as Data;
-      const steps: FrozenStep[] = resolveSteps(process.steps, data);
+      const matrix = await this.matrixReviewers(process, collection.name, data, transaction);
+      const steps: FrozenStep[] = resolveSteps(process.steps, data, matrix);
 
       let itemKeys = [RECORD_ITEM_ID];
       let itemsCollection: string | null = null;
@@ -912,6 +929,99 @@ export class ApprovalService {
   private linksTo(collectionName: string, fieldName: string, target: string): boolean {
     const field = this.db.getCollection(collectionName)?.getField(fieldName);
     return field?.type === "belongsTo" && field.target === target;
+  }
+
+  /**
+   * Reviewers from the process's approval matrix, per step id: the users of the
+   * matrix rows of the process's document type, active, matching the record on the
+   * configured fields, and holding one of the step's roles; in the matrix's order.
+   * Read with the system's rights: the initiator need not see the matrix.
+   */
+  private async matrixReviewers(
+    process: ProcessRow,
+    sourceName: string,
+    record: Data,
+    transaction: Transaction,
+  ): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    const m = process.matrix;
+    const steps = process.steps.filter((s) => s.matrixRoles?.length);
+    if (!m || steps.length === 0) return result;
+    const table = this.db.getCollection(m.collectionName);
+    const source = this.db.getCollection(sourceName);
+    if (!table || !source) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        "The approval matrix collection no longer exists.",
+      );
+    }
+    /** The value a belongs-to field compares by (its foreign key), or the plain value. */
+    const column = (fieldName: string) => {
+      const field = table.getField(fieldName);
+      return field?.type === "belongsTo" ? (field.options.foreignKey as string) : fieldName;
+    };
+    const recordValue = (fieldName: string) => {
+      const field = source.getField(fieldName);
+      if (field?.type === "belongsTo") {
+        const fk = record[field.options.foreignKey as string];
+        if (fk !== undefined) return fk;
+        const related = record[fieldName] as Data | null | undefined;
+        const key = (field.options.targetKey as string | undefined) ?? "id";
+        return related ? related[key] : null;
+      }
+      return record[fieldName];
+    };
+
+    const filter: Data[] = [];
+    if (m.typeField) filter.push({ [column(m.typeField)]: m.typeValue });
+    if (m.activeField) filter.push({ [m.activeField]: true });
+    for (const match of m.matches) {
+      const value = recordValue(match.recordField);
+      // A record without the value matches no row (its steps then fail or are skipped).
+      if (value === null || value === undefined || value === "") return result;
+      filter.push({ [column(match.matrixField)]: value });
+    }
+    const role = table.getField(m.roleField);
+    const user = table.getField(m.userField);
+    const appends = [
+      ...(isAssociation(role) ? [m.roleField] : []),
+      ...(isAssociation(user) ? [m.userField] : []),
+    ];
+    const rows: Model[] = await this.db.getRepository(m.collectionName).find({
+      filter: filter.length ? { $and: filter } : {},
+      ...(appends.length ? { appends } : {}),
+      sort: [...(m.orderField ? [m.orderField] : []), primaryKey(table)],
+      limit: 1000,
+      transaction,
+    });
+
+    // The role values of a row: plain value(s), or the related roles' keys.
+    const roleKey =
+      (isAssociation(role) &&
+        ((this.db.getCollection(role?.target as string)?.options.filterTargetKey as
+          | string
+          | undefined) ??
+          primaryKey(this.db.getCollection(role?.target as string)))) ||
+      undefined;
+    const rolesOf = (row: Data): string[] => {
+      const value = row[m.roleField];
+      const list = Array.isArray(value) ? value : [value];
+      return list
+        .map((v) => (v !== null && typeof v === "object" && roleKey ? (v as Data)[roleKey] : v))
+        .filter((v) => v !== null && v !== undefined && v !== "")
+        .map(String);
+    };
+    const plainRows = rows.map((r) => r.toJSON() as Data);
+    for (const step of steps) {
+      const wanted = new Set(step.matrixRoles);
+      const ids: string[] = [];
+      for (const row of plainRows) {
+        if (!rolesOf(row).some((r) => wanted.has(r))) continue;
+        for (const id of userIdsFrom(row[m.userField])) if (!ids.includes(id)) ids.push(id);
+      }
+      result.set(step.id, ids);
+    }
+    return result;
   }
 
   /**

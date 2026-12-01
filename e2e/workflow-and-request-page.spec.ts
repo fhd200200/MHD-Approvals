@@ -94,6 +94,9 @@ test("the workflow canvas configures the approval trigger and node", async ({ pa
       hasText: "Supplier approval",
     })
     .click();
+  // Close the (multiple) select: with several processes its list covers the next field.
+  await drawer.locator(".ant-drawer-title").click();
+  await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   await formItem(drawer, "Events").locator(".ant-select-selector").click();
   await page
     .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "Completed" })

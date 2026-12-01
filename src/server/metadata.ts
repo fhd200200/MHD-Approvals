@@ -2,6 +2,7 @@ import type { Collection, Database, Field } from "@nocobase/database";
 import { ApprovalError } from "./engine";
 import { INTERNAL_PREFIX } from "./schema";
 import type { ProcessInput } from "./validation";
+import { isBusinessField, type SnapshotField } from "../shared/fields";
 
 type Data = Record<string, unknown>;
 
@@ -187,14 +188,99 @@ export function appendsFor(db: Database, collectionName: string, paths: string[]
   return [...appends];
 }
 
-/** Plain, non-sensitive field values of a record — the audit snapshot. */
+/** The title field of a collection, when it is a readable plain field. */
+export function titleFieldOf(collection: Collection | undefined): string | null {
+  const name = collection?.options.titleField as string | undefined;
+  const field = name ? collection?.getField(name) : undefined;
+  if (!field || isAssociation(field) || isSensitive(field)) return null;
+  return field.name;
+}
+
+/**
+ * Single associations (belongs to / has one) of a collection whose target has a title
+ * field: the snapshot keeps the related record's key and title, as `{ key, title }`.
+ */
+export function titledAssociations(collection: Collection): Field[] {
+  return [...collection.fields.values()].filter(
+    (field) =>
+      isSingleAssociation(field) &&
+      !isSensitive(field) &&
+      titleFieldOf(collection.db.getCollection(field.target as string)) !== null,
+  );
+}
+
+/**
+ * Plain, non-sensitive field values of a record — the audit snapshot. Loaded single
+ * associations are kept as `{ key, title }` of the related record.
+ */
 export function snapshotOf(collection: Collection, record: Data): Data {
   const snapshot: Data = {};
   for (const field of collection.fields.values()) {
-    if (isAssociation(field) || isSensitive(field)) continue;
+    if (isSensitive(field)) continue;
+    if (isAssociation(field)) {
+      const related = record[field.name] as Data | null | undefined;
+      if (!isSingleAssociation(field) || related === undefined) continue;
+      const target = collection.db.getCollection(field.target as string);
+      const title = titleFieldOf(target);
+      if (!target || !title) continue;
+      snapshot[field.name] =
+        related === null ? null : { key: related[primaryKey(target)], title: related[title] };
+      continue;
+    }
     if (field.name in record) snapshot[field.name] = record[field.name];
   }
   return snapshot;
+}
+
+/**
+ * The fields of a snapshot that a person would want to see, in the collection's order,
+ * with their titles and choices: business fields only (no ids, timestamps, authors,
+ * foreign keys or sort fields). Values of fields deleted since are listed last, by name.
+ */
+export function snapshotFields(
+  collection: Collection | undefined,
+  keys: Iterable<string>,
+): SnapshotField[] {
+  const present = new Set(keys);
+  const fields: SnapshotField[] = [];
+  for (const field of collection?.fields.values() ?? []) {
+    const options = field.options;
+    if (!present.delete(field.name) || isSensitive(field)) continue;
+    if (
+      !isBusinessField({
+        name: field.name,
+        type: field.type,
+        interface: options.interface as string | undefined,
+        primaryKey: options.primaryKey === true,
+        isForeignKey: options.isForeignKey === true,
+        hidden: options.hidden === true,
+      })
+    ) {
+      continue;
+    }
+    const uiSchema = (options.uiSchema ?? {}) as { title?: unknown; enum?: unknown };
+    const info: SnapshotField = {
+      name: field.name,
+      title: typeof uiSchema.title === "string" && uiSchema.title ? uiSchema.title : field.name,
+      interface: (options.interface as string | undefined) ?? null,
+      type: field.type,
+    };
+    if (Array.isArray(uiSchema.enum)) {
+      info.enum = (uiSchema.enum as Array<Data>)
+        .filter((o) => o && typeof o === "object" && "value" in o)
+        .map((o) => ({
+          value: o.value,
+          label: String(o.label ?? o.value),
+          ...(typeof o.color === "string" ? { color: o.color } : {}),
+        }));
+    }
+    fields.push(info);
+  }
+  // Only fields listed by a snapshot that this collection no longer has.
+  return [
+    ...fields,
+    ...[...present].map((name) => ({ name, title: name, interface: null, type: "unknown" })),
+  ];
 }
 
 export function isSingleAssociation(field: Field | undefined): boolean {

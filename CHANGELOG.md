@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, with Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.
+- `get` returns `itemsField` (the process's line items association, mode `items`) and `snapshot.fields` (the snapshot's business fields with their titles, kind and choices).
+
+### Fixed
+
+- The built-in request page showed field names (`subcontractor_code`) instead of titles, system fields (`id`, `createdAt`, `createdById`, sort fields…), only the first six item fields (so `createdAt` instead of phone or e-mail), and raw values (`["Other"]`). It now shows the collection's field titles and only business fields, every item field, choice labels, yes/no, formatted dates and numbers, and the titles of related records.
+- The audit snapshot keeps the title of related records (belongs to / has one) as `{ key, title }`, shown only to readers who may read that title and that related record (data scope).
+
 ## [1.0.0-beta.2] - 2026-12-01
 
 ### Added

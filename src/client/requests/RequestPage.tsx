@@ -21,7 +21,8 @@ import { ReviewActions } from "../review/ReviewActions";
 import { useRequest } from "../review/useRecordRequest";
 import { STATUS_TEXT } from "../submit/options";
 import { DesignedPage } from "./DesignedPage";
-import { displayValue, parseRequestId } from "./paths";
+import { compileText, formatValue, visibleFields, type FormatOptions } from "./format";
+import { parseRequestId } from "./paths";
 
 type SnapshotItem = { key: string; values: Record<string, unknown> };
 
@@ -33,7 +34,7 @@ const ITEM_STATUS: Record<string, string> = {
 
 /** `/admin/mhd-approvals/requests/:id`: one request with its values, actions and history. */
 export function RequestPage({ api }: { api: ApprovalsApi }) {
-  const { t } = useTranslation(NS);
+  const { t, i18n } = useTranslation(NS);
   const navigate = useNavigate();
   const requestId = parseRequestId(useParams().id) ?? undefined;
   const { detail, error } = useRequest(api, { requestId });
@@ -75,17 +76,31 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
             requestId: detail.id,
             collectionName: detail.sourceCollection,
             sourceKey: detail.sourceKey,
+            itemsField: detail.itemsField ?? null,
           }}
         />
       </div>
     );
   }
 
-  const record = Object.entries(detail.snapshot.record);
+  // Field titles and choice labels are translated the way NocoBase translates collections.
+  const translateField = (text: string) =>
+    i18n.t(text, { ns: ["lm-collections", "client", NS], nsMode: "fallback" }) as string;
+  const format: FormatOptions = {
+    t: translateField,
+    locale: i18n.language,
+    yes: t("Yes"),
+    no: t("No"),
+  };
+  const { snapshot } = detail;
+  const recordFields = visibleFields(snapshot.fields?.record, [snapshot.record]).filter(
+    (f) => f.name in snapshot.record,
+  );
+  const itemFields = visibleFields(
+    snapshot.fields?.items,
+    snapshot.items.map((i) => i.values),
+  );
   const itemStatus = new Map(detail.items.map((i) => [String(i.key), i.status]));
-  const itemFields = [
-    ...new Set(detail.snapshot.items.flatMap((i) => Object.keys(i.values))),
-  ].slice(0, 6);
 
   return (
     <div style={{ padding: 24 }} data-testid="mhd-request-page">
@@ -95,28 +110,33 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
         <Card size="small">
           <ReviewActions api={api} requestId={detail.id} />
         </Card>
-        {record.length > 0 && (
+        {recordFields.length > 0 && (
           <Card size="small" title={t("Submitted values")}>
             <Descriptions size="small" column={{ xs: 1, md: 2 }}>
-              {record.map(([k, v]) => (
-                <Descriptions.Item key={k} label={k}>
-                  {displayValue(v)}
+              {recordFields.map((f) => (
+                <Descriptions.Item key={f.name} label={compileText(f.title, translateField)}>
+                  <span style={{ whiteSpace: "pre-line" }}>
+                    {formatValue(snapshot.record[f.name], f, format)}
+                  </span>
                 </Descriptions.Item>
               ))}
             </Descriptions>
           </Card>
         )}
-        {detail.mode === "items" && detail.snapshot.items.length > 0 && (
+        {detail.mode === "items" && snapshot.items.length > 0 && (
           <Card size="small" title={t("Line items")}>
             <Table<SnapshotItem>
               size="small"
               rowKey="key"
               pagination={false}
-              dataSource={detail.snapshot.items}
+              scroll={{ x: "max-content" }}
+              dataSource={snapshot.items}
               columns={[
                 ...itemFields.map((f) => ({
-                  title: f,
-                  render: (_: unknown, row: SnapshotItem) => displayValue(row.values[f]),
+                  key: f.name,
+                  title: compileText(f.title, translateField),
+                  render: (_: unknown, row: SnapshotItem) =>
+                    formatValue(row.values[f.name], f, format),
                 })),
                 {
                   title: t("Status"),

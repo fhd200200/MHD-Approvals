@@ -39,7 +39,8 @@ Rules:
 - Line-item requests require `itemKeys`; whole-record requests take none.
 - `version` must equal the request's current version. Any change increments it, so a double click or an outdated screen gets `STALE_REQUEST` (409).
 - `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canResubmit }`. Clients show actions from this and never re-implement the rules.
-- `get` returns `snapshot: { record, items: [{ key, values }] }` — the values captured at submission, limited to the fields and items the reader may view now.
+- `get` returns `snapshot: { record, items: [{ key, values }], fields: { record, items } }` — the values captured at submission, limited to the fields and items the reader may view now. A related record (belongs to / has one, when its collection has a title field) is captured as `{ key, title }` and kept only when the reader may read that title field and that related record (its collection's data scope). `fields` lists the values worth showing, in the collection's order: `{ name, title, interface, type, enum? }` for business fields only (no primary key, foreign keys, timestamps, created/updated by or sort fields; the items' link back to the record is left out). `title` is the field's configured title, which may be an i18n template such as `{{t("Name")}}`.
+- `get` returns `itemsField`, the process's line items association (mode `items`; otherwise `null`).
 - `list` returns only requests whose source record the reader can view now; `meta.count` counts only those.
 - `title` is `#<sourceKey>` when the reader may not view the process's title field.
 - A user who is not a participant (and has no `listAll`) gets `NOT_FOUND` (404), so the request's existence is not revealed.
@@ -98,8 +99,9 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 
 `/admin/mhd-approvals/requests/<id>` is where notifications and the "Approval requests" block lead. `get` returns `processId` and `customPage` with the request.
 
-- **Built-in** (`customPage: false`): status, actions, the submitted values, the line items with their status, and the timeline.
+- **Built-in** (`customPage: false`): status, actions, the submitted values, the line items with their status, and the timeline. Values are labelled with the collection's field titles and shown readably (choice labels, yes/no, dates, numbers, related records' titles); system fields are not shown.
 - **Designed** (`customPage: true`): a NocoBase page, one per process, opened for the request's record the way a record's popup is (its view's `inputArgs` carry `collectionName`, `filterByTk` and `mhdRequestId`). Turn on the UI editor on any request of the process and add blocks: **Details → Current record**, sub-tables, and the **Approval actions** / **Approval timeline** blocks, which show that request. The page is stored as a `ChildPageModel` under the flow model `mhd-approvals-process-<processId>-page`, created the first time the page is opened in the UI editor.
+- **Default layout:** while the page has no blocks, the UI editor shows **Create the default page**. It adds, as the "Add block" menu would: **Approval actions**; **Details** of the current record (`resourceSettings.init.filterByTk = "{{ctx.view.inputArgs.filterByTk}}"`) with the collection's business fields; for mode `items`, a **Table** of the `itemsField` association (`associationName`, `sourceId`) with the items' business fields and **Approve selected** / **Reject selected**; and **Approval timeline**. Everything is saved under the page, so users without UI-editor rights see it.
 - A designed page reads the record as it is now; the built-in page shows the values captured at submission. With `lockAfterApproval`, they are the same while the request is in review and after approval.
 
 ## Notifications

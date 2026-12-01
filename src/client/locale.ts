@@ -150,6 +150,15 @@ export const AR: Record<string, string> = {
   "No requests.": "لا توجد طلبات.",
   "Submitted at": "تاريخ الإرسال",
   "Submitted values": "القيم المرسلة",
+  Yes: "نعم",
+  "This page has no blocks yet.": "هذه الصفحة لا تحتوي على بلوكات بعد.",
+  "Start from the default page: the approval actions, the record's details, its line items and the timeline. You can then change it in the UI editor.":
+    "ابدأ من الصفحة الافتراضية: إجراءات الاعتماد، وتفاصيل السجل، وبنوده، وسجل الاعتماد. ويمكنك بعد ذلك تعديلها من محرر الواجهة.",
+  "Create the default page": "إنشاء الصفحة الافتراضية",
+  "The default page was created. Change it as you like.":
+    "تم إنشاء الصفحة الافتراضية. عدّلها كما تريد.",
+  "The default page could not be created.": "تعذّر إنشاء الصفحة الافتراضية.",
+  No: "لا",
   Pending: "بانتظار القرار",
   "This request does not exist, or you cannot view it.": "هذا الطلب غير موجود، أو لا يمكنك عرضه.",
   "This request changed. It has been reloaded.": "تغيّر هذا الطلب، وتمت إعادة تحميله.",

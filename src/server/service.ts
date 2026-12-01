@@ -35,7 +35,10 @@ import {
   isSensitive,
   isSourceCollection,
   primaryKey,
+  snapshotFields,
   snapshotOf,
+  titleFieldOf,
+  titledAssociations,
   validateProcess,
 } from "./metadata";
 import type { Effects } from "./effects";
@@ -391,7 +394,13 @@ export class ApprovalService {
         ...(s.reviewerField ? [s.reviewerField] : []),
         ...(s.conditions ?? []).map((c) => c.field),
       ]);
-      const appends = appendsFor(this.db, collection.name, paths);
+      // Reviewer fields and conditions, and the titles of related records for the snapshot.
+      const appends = [
+        ...new Set([
+          ...appendsFor(this.db, collection.name, paths),
+          ...titledAssociations(collection).map((f) => f.name),
+        ]),
+      ];
       const record = await this.db.getRepository(collection.name).findOne({
         filterByTk: sourceKey,
         ...(appends.length ? { appends } : {}),
@@ -421,9 +430,11 @@ export class ApprovalService {
           collectionName: itemsCollection,
           recordKey: parentMarker(binding.items.foreignKey, parentValue),
         };
-        const items = await target.model.findAll({
-          where: { [binding.items.foreignKey]: parentValue },
-          order: [[itemPk, "ASC"]],
+        const itemAppends = titledAssociations(target).map((f) => f.name);
+        const items: Model[] = await this.db.getRepository(itemsCollection).find({
+          filter: { [binding.items.foreignKey]: parentValue },
+          sort: [itemPk],
+          ...(itemAppends.length ? { appends: itemAppends } : {}),
           transaction,
         });
         itemKeys = items.map((i) => String(i.get(itemPk)));
@@ -714,9 +725,10 @@ export class ApprovalService {
         .findAll({ where: { requestId }, order: [["id", "ASC"]] }),
     ]);
     const initiatorId = request.get("initiatorId") as string;
-    const process = await this.store
-      .model("mhdApprovalProcesses")
-      .findOne({ where: { id: request.get("processId") }, attributes: ["customPage"] });
+    const process = await this.store.model("mhdApprovalProcesses").findOne({
+      where: { id: request.get("processId") },
+      attributes: ["customPage", "itemsField"],
+    });
     const names = await this.store.userNames([
       initiatorId,
       ...state.steps.flatMap((s) => s.reviewerIds),
@@ -732,6 +744,11 @@ export class ApprovalService {
       // Show the process's designed page (a deleted process falls back to the built-in one).
       customPage: process?.get("customPage") === true,
       mode: request.get("mode"),
+      // The line items association (mode "items"), for the designed page's default layout.
+      itemsField:
+        request.get("mode") === "items"
+          ? ((process?.get("itemsField") as string | null | undefined) ?? null)
+          : null,
       sourceCollection,
       sourceKey,
       itemsCollection: request.get("itemsCollection"),
@@ -783,18 +800,37 @@ export class ApprovalService {
   /**
    * The audit snapshot, reduced to what the reader may see today: their permitted
    * fields on the source and item collections, and only items within their data scope.
+   * A related record's title is kept only when the reader may read that field and that
+   * record (data scope) on its collection.
+   * `fields` describes the values worth showing (titles, choices), in the collection's order.
    */
   private async readableSnapshot(actor: Actor, request: Model) {
     const stored = (request.get("snapshot") ?? {}) as {
       record?: Data;
       items?: Array<{ key: string; values: Data }>;
     };
-    const pick = (values: Data | undefined, fields: Set<string> | "all") =>
-      Object.fromEntries(
-        Object.entries(values ?? {}).filter(([k]) => fields === "all" || fields.has(k)),
-      );
-    const recordFields = readableFields(actor, request.get("sourceCollection") as string);
-    const record = recordFields ? pick(stored.record, recordFields) : {};
+    const pick = (
+      collectionName: string,
+      values: Data | undefined,
+      fields: Set<string> | "all",
+    ) => {
+      const collection = this.db.getCollection(collectionName);
+      const result: Data = {};
+      for (const [name, value] of Object.entries(values ?? {})) {
+        if (fields !== "all" && !fields.has(name)) continue;
+        const field = collection?.getField(name);
+        if (isAssociation(field)) {
+          const target = field?.target as string;
+          const title = titleFieldOf(this.db.getCollection(target));
+          if (value !== null && (!title || !canReadField(actor, target, title))) continue;
+        }
+        result[name] = value;
+      }
+      return result;
+    };
+    const sourceCollection = request.get("sourceCollection") as string;
+    const recordFields = readableFields(actor, sourceCollection);
+    const record = recordFields ? pick(sourceCollection, stored.record, recordFields) : {};
 
     let items: Array<{ key: string; values: Data }> = [];
     const itemsCollection = request.get("itemsCollection") as string | null;
@@ -809,10 +845,68 @@ export class ApprovalService {
         );
         items = stored.items
           .filter((i) => visible.has(i.key))
-          .map((i) => ({ key: i.key, values: pick(i.values, itemFields) }));
+          .map((i) => ({ key: i.key, values: pick(itemsCollection, i.values, itemFields) }));
       }
     }
-    return { record, items };
+    await this.dropHiddenRelated(actor, [
+      { collectionName: sourceCollection, values: record },
+      ...(itemsCollection
+        ? items.map((i) => ({ collectionName: itemsCollection, values: i.values }))
+        : []),
+    ]);
+    return {
+      record,
+      items,
+      fields: {
+        record: snapshotFields(this.db.getCollection(sourceCollection), Object.keys(record)),
+        // The items' link back to the record says nothing new on its page.
+        items: itemsCollection
+          ? snapshotFields(
+              this.db.getCollection(itemsCollection),
+              items.flatMap((i) => Object.keys(i.values)),
+            ).filter((f) => !this.linksTo(itemsCollection, f.name, sourceCollection))
+          : [],
+      },
+    };
+  }
+
+  /**
+   * Removes related records (`{ key, title }`) outside the reader's data scope on their
+   * collection: reading the title field is not enough to see a given related record.
+   */
+  private async dropHiddenRelated(
+    actor: Actor,
+    entries: Array<{ collectionName: string; values: Data }>,
+  ) {
+    const found: Array<{ values: Data; name: string; target: string; key: string }> = [];
+    for (const { collectionName, values } of entries) {
+      const collection = this.db.getCollection(collectionName);
+      for (const [name, value] of Object.entries(values)) {
+        const field = collection?.getField(name);
+        if (!isAssociation(field) || value === null || typeof value !== "object") continue;
+        const key = (value as Data).key;
+        const target = field?.target as string;
+        if (key === null || key === undefined || !this.db.getCollection(target)) {
+          Reflect.deleteProperty(values, name);
+          continue;
+        }
+        found.push({ values, name, target, key: String(key) });
+      }
+    }
+    const byTarget = new Map<string, string[]>();
+    for (const f of found) byTarget.set(f.target, [...(byTarget.get(f.target) ?? []), f.key]);
+    const visible = new Map<string, Set<string>>();
+    for (const [target, keys] of byTarget) {
+      visible.set(target, await visibleKeys(actor, this.db, target, keys));
+    }
+    for (const f of found) {
+      if (!visible.get(f.target)?.has(f.key)) Reflect.deleteProperty(f.values, f.name);
+    }
+  }
+
+  private linksTo(collectionName: string, fieldName: string, target: string): boolean {
+    const field = this.db.getCollection(collectionName)?.getField(fieldName);
+    return field?.type === "belongsTo" && field.target === target;
   }
 
   /** The frozen title, or "#<key>" when the reader may not see the field it came from. */

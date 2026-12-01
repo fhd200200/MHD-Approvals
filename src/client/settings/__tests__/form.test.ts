@@ -315,7 +315,9 @@ describe("approval matrix in the form", () => {
       { ...form, matrix: { ...form.matrix, initiatorValue: " " } },
       fields,
     );
-    expect(partial.matrix).not.toHaveProperty("participationField");
+    // The field without a value reaches the server, which refuses it (never silently open).
+    expect(partial.matrix).toHaveProperty("participationField", "participation");
+    expect(partial.matrix).not.toHaveProperty("initiatorValue");
     expect(partial.initiators).toEqual({ userIds: ["1"], roleNames: ["staff"] });
     expect(toProcessInput({ ...form, useMatrix: false }, fields).initiators).toEqual({
       userIds: ["1"],

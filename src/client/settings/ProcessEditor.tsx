@@ -497,7 +497,9 @@ function InitiatorsCard({
           <Form.Item
             name={["matrix", "initiatorValue"]}
             label={t("Value for initiators")}
-            rules={participation ? [{ required: true, message: t("Required.") }] : []}
+            rules={
+              participation ? [{ required: true, whitespace: true, message: t("Required.") }] : []
+            }
           >
             {field?.enum?.length ? (
               <Select

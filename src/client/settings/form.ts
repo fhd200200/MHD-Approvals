@@ -307,8 +307,11 @@ export function toMatrixInput(m: FormMatrix): ProcessMatrix {
       .map((x) => ({ matrixField: x.matrixField as string, recordField: x.recordField as string })),
     ...(m.activeField ? { activeField: m.activeField } : {}),
     ...(m.orderField ? { orderField: m.orderField } : {}),
+    // A participation field without a value is sent as is, so that the server refuses it
+    // rather than the restriction silently disappearing.
+    ...(m.participationField ? { participationField: m.participationField } : {}),
     ...(m.participationField && m.initiatorValue?.trim()
-      ? { participationField: m.participationField, initiatorValue: m.initiatorValue.trim() }
+      ? { initiatorValue: m.initiatorValue.trim() }
       : {}),
   };
 }

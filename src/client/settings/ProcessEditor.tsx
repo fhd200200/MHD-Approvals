@@ -56,10 +56,19 @@ const OPERATOR_LABELS: Record<Operator, string> = {
 /** Form fields checked before leaving each section. */
 const SECTION_FIELDS: Array<Array<string | (string | number)[]>> = [
   ["title", "collectionName", "mode", "itemsField", "titleField"],
-  ["steps"],
+  ["matrix", "steps"],
   [],
   [],
 ];
+
+/** The section holding a form field (by its top-level name), for showing its error. */
+function sectionOf(name: Array<string | number> | undefined): number {
+  const top = name?.[0];
+  const index = SECTION_FIELDS.findIndex((fields) =>
+    fields.some((f) => (Array.isArray(f) ? f[0] : f) === top),
+  );
+  return index < 0 ? 0 : index;
+}
 
 interface Props {
   api: ApprovalsApi;
@@ -125,8 +134,10 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
       // Every section stays mounted (only hidden), so this checks all of them.
       await form.validateFields();
       values = form.getFieldsValue(true) as FormValues;
-    } catch {
-      setSection(0);
+    } catch (e) {
+      // Show the section of the first field in error, where antd shows its message.
+      const fields = (e as { errorFields?: Array<{ name: Array<string | number> }> }).errorFields;
+      setSection(sectionOf(fields?.[0]?.name));
       return;
     }
     setSaving(true);

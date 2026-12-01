@@ -185,6 +185,10 @@ test("an administrator sets up a process with an approval matrix", async ({ page
   // Who can submit: the matrix's initiator rows, on the same page as the steps.
   const initiators = drawer.getByTestId("mhd-initiators-card");
   await choose(initiators, page, "Participation field", "Participation (participation)");
+  // A participation field needs its value: Next stays on this page and says so.
+  await drawer.getByRole("button", { name: "Next" }).click();
+  await expect(initiators).toContainText("Required.");
+  await expect(initiators).toBeVisible();
   await choose(initiators, page, "Value for initiators", "Initiator");
   await expect(initiators.getByLabel("Users", { exact: true })).toHaveCount(0);
 

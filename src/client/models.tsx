@@ -15,6 +15,8 @@ import { RequestTimeline } from "./review/RequestTimeline";
 import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
 import { StatusBatcher } from "./status/batcher";
 import { StatusCell } from "./status/StatusCell";
+import { ItemStatusCell } from "./status/ItemStatusCell";
+import { RequestCache } from "./status/itemStatus";
 import { ReviewActions } from "./review/ReviewActions";
 import { SubmitDialog } from "./submit/SubmitDialog";
 
@@ -23,7 +25,7 @@ import { SubmitDialog } from "./submit/SubmitDialog";
  * request page, the view also names the request (`mhdRequestId`), so blocks show that
  * request rather than the record's latest one.
  */
-function popupRecord(model: BlockModel) {
+function popupRecord(model: { context: BlockModel["context"] }) {
   const args = (model.context.view?.inputArgs ?? {}) as {
     collectionName?: string;
     filterByTk?: string | number;
@@ -168,6 +170,50 @@ export class ApprovalStatusColumnModel extends TableCustomColumnModel {
   }
 }
 ApprovalStatusColumnModel.define({ label: tExpr("Approval status", { ns: NS }) });
+
+let requests: RequestCache | null = null;
+/** One request cache for every item status column; cleared before cells reload after an action. */
+function requestCache(client: RequestClient) {
+  if (!requests) {
+    const created = new RequestCache(new ApprovalsApi(client));
+    window.addEventListener(CHANGED_EVENT, () => created.clear());
+    requests = created;
+  }
+  return requests;
+}
+
+/**
+ * Table column for a record's line items (in its popup or on the request page): each
+ * item's status in the request, from one `get` call for the whole table.
+ */
+export class ItemStatusColumnModel extends TableCustomColumnModel {
+  getColumnProps() {
+    const collection = this.context.collection as
+      | { name: string; getFilterByTK: (r: unknown) => unknown }
+      | undefined;
+    const cache = requestCache(this.context.api as RequestClient);
+    const title =
+      (this.props.title as string | undefined) ?? this.context.t("Item status", { ns: NS });
+    const parent = popupRecord(this);
+    return {
+      ...this.props,
+      title: (
+        <FlowsFloatContextMenu model={this} showBorder={false}>
+          {title}
+        </FlowsFloatContextMenu>
+      ),
+      render: (_value: unknown, record: Record<string, unknown>) => (
+        <ItemStatusCell
+          cache={cache}
+          target={parent}
+          collectionName={collection?.name}
+          itemKey={collection?.getFilterByTK(record) as string | number | undefined}
+        />
+      ),
+    };
+  }
+}
+ItemStatusColumnModel.define({ label: tExpr("Item status", { ns: NS }) });
 
 /** Table action on a record's items: approve or reject the selected line items. */
 function bulkDecisionFlow(Model: typeof ActionModel, decision: "approve" | "reject") {

@@ -142,6 +142,7 @@ export const AR: Record<string, string> = {
   "Moved to {{step}}": "انتقل إلى مرحلة {{step}}",
   "Returned for changes": "أُعيد للتعديل",
   "Approval status": "حالة الاعتماد",
+  "Item status": "حالة البند",
   "Approval requests": "طلبات الاعتماد",
   "Waiting for me": "بانتظار قراري",
   "Submitted by me": "طلباتي",

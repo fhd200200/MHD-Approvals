@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-01
+
 ### Added
 
 - Designable request page: a process option ("Design the request page", `customPage`) replaces the built-in request page with a NocoBase page designed in the UI editor, per process, opened for the request's record (Details of the current record, sub-tables, and the approval blocks, which show that request). The page's back arrow goes back.

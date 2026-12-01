@@ -2,7 +2,7 @@
 
 Approval workflows for **NocoBase 2.x** (modern client): approve or reject individual line items, or a whole record, through sequential steps with parallel reviewers.
 
-> **Status:** `1.0.0-beta.1`. Feature-complete for 1.0 and tested end to end on NocoBase 2.2.53; not yet recommended for production.
+> **Status:** `1.0.0-beta.2`. Feature-complete for 1.0 and tested end to end on NocoBase 2.2.53; not yet recommended for production.
 
 ## Features (planned for 1.0)
 

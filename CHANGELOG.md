@@ -6,7 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, the approval status column, and Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.
+- Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, with Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.
 - `get` returns `itemsField` (the process's line items association, mode `items`) and `snapshot.fields` (the snapshot's business fields with their titles, kind and choices).
 
 ### Fixed

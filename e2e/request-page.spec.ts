@@ -175,11 +175,10 @@ test("a reviewer without UI-editor rights sees the designed page and decides fro
   await expect(designed.getByText("Subcontractor code", { exact: true })).toBeVisible();
   await expect(designed.getByText("SUB-7")).toBeVisible();
   await expect(designed.getByText("Civil works")).toBeVisible();
-  // Line items with their own columns and the approval status, and the bulk actions.
+  // Line items with their own columns, and the bulk actions.
   const table = designed.locator(".ant-table").first();
   await expect(table.getByText("Contact name")).toBeVisible();
   await expect(table.getByText("omar@example.com")).toBeVisible();
-  await expect(table.getByText("Approval status")).toBeVisible();
   await expect(designed.getByRole("button", { name: "Approve selected" })).toBeVisible();
   // The approval blocks.
   await expect(designed.getByRole("button", { name: "Approve", exact: true })).toBeVisible();

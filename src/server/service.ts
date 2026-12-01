@@ -1199,12 +1199,26 @@ export class ApprovalService {
           actor.userId,
           String(request.get("processId")),
         );
+        const row = plain(process) as unknown as ProcessRow;
         canResubmit =
           process.get("enabled") === true &&
           policy.kind === "resubmit" &&
-          policy.previousRequestId === String(request.get("id"));
+          policy.previousRequestId === String(request.get("id")) &&
+          // The initiator rules as they are now (the same checks as a submission).
+          this.isInitiator(actor, row);
+        if (canResubmit && usesMatrixInitiators(row)) {
+          const sourceCollection = request.get("sourceCollection") as string;
+          await this.requireMatrixInitiator(
+            row,
+            sourceCollection,
+            await this.recordData(sourceCollection, request.get("sourceKey") as string),
+            actor.userId,
+            true,
+          );
+        }
       } catch (error) {
         if (!(error instanceof ApprovalError)) throw error;
+        canResubmit = false;
       }
     }
     return {

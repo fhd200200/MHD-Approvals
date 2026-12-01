@@ -422,6 +422,31 @@ describe("approval matrix", () => {
     expect(await stepsOf((byAlice.data as { id: number }).id)).toEqual([
       ["pm", [idOf(w.users.manager), idOf(w.users.fin2)]],
     ]);
+    // Returned, then the initiator's row is deactivated: no resubmission is offered.
+    const aliceRequest = byAlice.data as { id: number; version: number };
+    const returned = await call(await w.as("manager"), "return", {
+      requestId: aliceRequest.id,
+      version: aliceRequest.version,
+      comment: "Fix it",
+    });
+    expect(returned.status, JSON.stringify(returned.error)).toBe(200);
+    const canResubmit = async () =>
+      (
+        (await call(await w.as("alice"), "get", { requestId: aliceRequest.id })).data as {
+          permissions: { canResubmit: boolean };
+        }
+      ).permissions.canResubmit;
+    expect(await canResubmit()).toBe(true);
+    await db.getRepository("approvalMatrix").update({
+      filter: { userId: id("alice"), participation: "Initiator", projectId: projectE },
+      values: { isActive: false },
+    });
+    expect(await canResubmit()).toBe(false);
+    await db.getRepository("approvalMatrix").update({
+      filter: { userId: id("alice"), participation: "Initiator", projectId: projectE },
+      values: { isActive: true },
+    });
+
     const byBob = await call(await w.as("bob"), "submit", {
       processId,
       sourceKey: await order(projectE),

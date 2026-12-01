@@ -151,6 +151,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
     }
     requireSource(db, field.target as string);
   }
+  validateMatrix(db, input);
   for (const step of input.steps) {
     if (step.reviewerField) {
       const { last } = resolvePath(db, input.collectionName, step.reviewerField);
@@ -176,6 +177,52 @@ export function validateProcess(db: Database, input: ProcessInput): void {
         );
       }
     }
+  }
+}
+
+/** A field of the matrix or the record that can be compared by value: plain, or belongs-to. */
+function requireComparable(collection: Collection, fieldName: string, what: string): Field {
+  const field = collection.getField(fieldName);
+  if (!field || isSensitive(field) || (isAssociation(field) && field.type !== "belongsTo")) {
+    throw new ApprovalError(
+      "INVALID_PROCESS",
+      `${what} "${fieldName}" must be a plain or many-to-one field of "${collection.name}".`,
+    );
+  }
+  return field;
+}
+
+/** Checks the approval matrix settings against the matrix collection and the source. */
+export function validateMatrix(db: Database, input: ProcessInput): void {
+  const m = input.matrix;
+  if (!m) return;
+  const table = requireSource(db, m.collectionName);
+  const source = requireSource(db, input.collectionName);
+  const user = table.getField(m.userField);
+  if (!user || !isAssociation(user) || user.target !== "users") {
+    throw new ApprovalError(
+      "INVALID_PROCESS",
+      `The matrix's user field "${m.userField}" must point to users.`,
+    );
+  }
+  const role = table.getField(m.roleField);
+  if (!role || isSensitive(role)) {
+    throw new ApprovalError(
+      "INVALID_PROCESS",
+      `The matrix's role field "${m.roleField}" does not exist on "${m.collectionName}".`,
+    );
+  }
+  if (m.typeField) requireComparable(table, m.typeField, "The document type field");
+  if (m.activeField && table.getField(m.activeField)?.type !== "boolean") {
+    throw new ApprovalError(
+      "INVALID_PROCESS",
+      `The matrix's active field "${m.activeField}" must be a checkbox.`,
+    );
+  }
+  if (m.orderField) requireComparable(table, m.orderField, "The order field");
+  for (const match of m.matches) {
+    requireComparable(table, match.matrixField, "The matrix field");
+    requireComparable(source, match.recordField, "The record field");
   }
 }
 

@@ -94,6 +94,24 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
 - Steps and reviewers are frozen on each request at submission.
 - `numberFormat`: request numbers, e.g. `"LPO-{YYYY}-{seq:5}"` → `LPO-2026-00001`. Tokens: `{seq}` or `{seq:N}` (required, once; zero-padded to N digits), `{YYYY}`, `{YY}`, `{MM}`. The sequence is per process and restarts when the period the format shows changes (yearly with a year token, monthly with a month token). It is taken under a row lock in the submission's transaction, so numbers are consecutive and a failed submission does not use one. A resubmitted request keeps the number of the request it replaces. Without a format, requests have no number. Notifications and the workflow trigger (`request.number`) use it.
+- `matrix` (optional): an **approval matrix**, a business collection that lists who reviews what, e.g. per project and role:
+
+  ```json
+  {
+    "collectionName": "approvalMatrix",
+    "typeField": "approvalType",
+    "typeValue": "LPO",
+    "matches": [{ "matrixField": "project", "recordField": "project" }],
+    "userField": "user",
+    "roleField": "roles",
+    "activeField": "isActive",
+    "orderField": "approvalOrder"
+  }
+  ```
+
+  A step with `matrixRoles` (role values: NocoBase role names when the role field points to roles, otherwise the field's values) takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key), and hold one of those roles; in `orderField` order. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`).
+
+- Step `whenEmpty`: `"fail"` (default: the submission is refused with `NO_REVIEWERS`) or `"skip"` (a step that finds nobody, from any reviewer source, is left out; at least one step must remain).
 - `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
 
 `notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).

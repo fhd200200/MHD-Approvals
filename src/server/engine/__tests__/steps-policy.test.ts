@@ -100,6 +100,31 @@ describe("resolveSteps", () => {
     ).toThrow(/no reviewers/);
   });
 
+  it("adds the reviewers found in the approval matrix", () => {
+    const cost: StepDefinition = {
+      id: "cost",
+      title: "Cost",
+      agreement: "all",
+      matrixRoles: ["cost_manager"],
+    };
+    expect(resolveSteps([cost], record, new Map([["cost", ["5", "6"]]]))).toEqual([
+      { id: "cost", title: "Cost", agreement: "all", reviewerIds: ["5", "6"] },
+    ]);
+    expect(() => resolveSteps([cost], record)).toThrow(/approval matrix has no active row/);
+  });
+
+  it("skips a step without reviewers when it is set to, but never every step", () => {
+    const optional: StepDefinition = {
+      id: "cm",
+      title: "Cost manager",
+      agreement: "all",
+      matrixRoles: ["cost_manager"],
+      whenEmpty: "skip",
+    };
+    expect(resolveSteps([optional, defs[0]!], record).map((s) => s.id)).toEqual(["manager"]);
+    expect(() => resolveSteps([optional], record)).toThrow(/No approval step applies/);
+  });
+
   it("enforces limits", () => {
     const many = Array.from({ length: 21 }, (_, i) => ({ ...defs[0]!, id: `s${i}` }));
     expect(() => resolveSteps(many, record)).toThrow(/at most 20/);

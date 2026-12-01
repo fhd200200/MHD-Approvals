@@ -1,4 +1,4 @@
-import type { MetadataField, ProcessInput, ProcessRow } from "../api";
+import type { MetadataField, ProcessInput, ProcessMatrix, ProcessRow } from "../api";
 
 /** Operators the server accepts for step conditions. */
 export const OPERATORS = [
@@ -43,17 +43,37 @@ export interface FormValues {
   steps: FormStep[];
   notificationChannel?: string;
   numberFormat?: string;
+  /** Approval matrix (process-wide); steps can then take reviewers from it by role. */
+  useMatrix: boolean;
+  matrix: FormMatrix;
   lockAfterApproval: boolean;
   customPage: boolean;
   enabled: boolean;
 }
 
+export interface FormMatrix {
+  collectionName?: string;
+  userField?: string;
+  roleField?: string;
+  typeField?: string;
+  typeValue?: string;
+  matches: Array<{ matrixField?: string; recordField?: string }>;
+  activeField?: string;
+  orderField?: string;
+}
+
+const emptyMatrix = (): FormMatrix => ({ matches: [] });
+
 export interface FormStep {
   id: string;
   title: string;
   agreement: "all" | "any";
-  /** Fixed users, a user field on the record, or both (the engine combines them). */
-  reviewerSource: "users" | "field" | "both";
+  /** Fixed users, a user field on the record, both (combined), or the approval matrix. */
+  reviewerSource: "users" | "field" | "both" | "matrix";
+  /** Roles looked up in the approval matrix (reviewerSource "matrix"). */
+  matrixRoles?: string[];
+  /** When no reviewer is found: refuse the submission, or skip the step. */
+  whenEmpty?: "fail" | "skip";
   reviewerIds: string[];
   reviewerField?: string;
   /** `value` for single-value operators; `values` (one entry per item) for `in` / `notIn`. */
@@ -77,6 +97,7 @@ export function emptyStep(existing: string[] = []): FormStep {
     agreement: "all",
     reviewerSource: "users",
     reviewerIds: [],
+    whenEmpty: "fail",
     conditions: [],
   };
 }
@@ -98,6 +119,8 @@ export function emptyForm(notificationChannel?: string): FormValues {
     steps: [emptyStep()],
     lockAfterApproval: true,
     customPage: false,
+    useMatrix: false,
+    matrix: emptyMatrix(),
     enabled: true,
   };
 }
@@ -137,13 +160,34 @@ export function toFormValues(row: ProcessRow): FormValues {
       id: s.id,
       title: s.title,
       agreement: s.agreement,
-      reviewerSource: s.reviewerField ? (s.reviewerIds?.length ? "both" : "field") : "users",
+      reviewerSource: s.matrixRoles?.length
+        ? "matrix"
+        : s.reviewerField
+          ? s.reviewerIds?.length
+            ? "both"
+            : "field"
+          : "users",
       reviewerIds: (s.reviewerIds ?? []).map(String),
       reviewerField: s.reviewerField,
+      matrixRoles: s.matrixRoles ?? [],
+      whenEmpty: s.whenEmpty ?? "fail",
       conditions: (s.conditions ?? []).map(conditionToForm),
     })),
     notificationChannel: row.notificationChannel ?? undefined,
     numberFormat: row.numberFormat ?? undefined,
+    useMatrix: !!row.matrix,
+    matrix: row.matrix
+      ? {
+          collectionName: row.matrix.collectionName,
+          userField: row.matrix.userField,
+          roleField: row.matrix.roleField,
+          typeField: row.matrix.typeField,
+          typeValue: row.matrix.typeValue === undefined ? undefined : String(row.matrix.typeValue),
+          matches: row.matrix.matches ?? [],
+          activeField: row.matrix.activeField,
+          orderField: row.matrix.orderField,
+        }
+      : emptyMatrix(),
     lockAfterApproval: row.lockAfterApproval,
     customPage: row.customPage ?? false,
     enabled: row.enabled,
@@ -191,10 +235,14 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
       id: s.id,
       title: s.title.trim(),
       agreement: s.agreement,
-      reviewerIds: s.reviewerSource !== "field" ? s.reviewerIds : [],
-      ...(s.reviewerSource !== "users" && s.reviewerField
+      reviewerIds: s.reviewerSource === "users" || s.reviewerSource === "both" ? s.reviewerIds : [],
+      ...((s.reviewerSource === "field" || s.reviewerSource === "both") && s.reviewerField
         ? { reviewerField: s.reviewerField }
         : {}),
+      ...(s.reviewerSource === "matrix" && s.matrixRoles?.length
+        ? { matrixRoles: s.matrixRoles }
+        : {}),
+      ...(s.whenEmpty === "skip" ? { whenEmpty: "skip" as const } : {}),
       conditions: s.conditions
         .filter((c) => c.field)
         .map((c) => {
@@ -217,6 +265,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     lockAfterApproval: values.lockAfterApproval,
     ...(values.notificationChannel ? { notificationChannel: values.notificationChannel } : {}),
     ...(values.numberFormat?.trim() ? { numberFormat: values.numberFormat.trim() } : {}),
+    ...(values.useMatrix ? { matrix: toMatrixInput(values.matrix) } : {}),
     customPage: values.customPage,
     enabled: values.enabled,
   };
@@ -234,5 +283,21 @@ export function fieldChoices(fields: MetadataField[]) {
         ["belongsTo", "belongsToMany", "hasMany", "hasOne"].includes(f.type),
     ),
     conditionFields: scalar,
+  };
+}
+
+/** The matrix settings as the server takes them (empty choices left out). */
+export function toMatrixInput(m: FormMatrix): ProcessMatrix {
+  const typeValue = m.typeValue?.trim();
+  return {
+    collectionName: m.collectionName ?? "",
+    userField: m.userField ?? "",
+    roleField: m.roleField ?? "",
+    ...(m.typeField && typeValue ? { typeField: m.typeField, typeValue } : {}),
+    matches: (m.matches ?? [])
+      .filter((x) => x.matrixField && x.recordField)
+      .map((x) => ({ matrixField: x.matrixField as string, recordField: x.recordField as string })),
+    ...(m.activeField ? { activeField: m.activeField } : {}),
+    ...(m.orderField ? { orderField: m.orderField } : {}),
   };
 }

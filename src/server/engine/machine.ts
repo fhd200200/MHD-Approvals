@@ -38,6 +38,22 @@ export function stepOutcome(
   return rejections === reviewers.size ? "rejected" : "pending";
 }
 
+/** Each item's outcome at a step, with one pass over the decisions (not one per item). */
+function outcomesAt(
+  step: FrozenStep,
+  stepIndex: number,
+  decisions: readonly EngineDecision[],
+): (itemId: string) => StepOutcome {
+  const byItem = new Map<string, EngineDecision[]>();
+  for (const d of decisions) {
+    if (d.stepIndex !== stepIndex) continue;
+    const votes = byItem.get(d.itemId);
+    if (votes) votes.push(d);
+    else byItem.set(d.itemId, [d]);
+  }
+  return (itemId) => stepOutcome(step, stepIndex, itemId, byItem.get(itemId) ?? []);
+}
+
 /** Creates the initial state for a newly submitted request. */
 export function startRequest(steps: FrozenStep[], itemIds: string[]): EngineState {
   if (itemIds.length === 0) throw new ApprovalError("NO_ITEMS", "The request has no items.");
@@ -73,19 +89,40 @@ export function tiersOf(step: FrozenStep): UserId[][] {
   return step.agreement === "sequence" && step.tiers?.length ? step.tiers : [step.reviewerIds];
 }
 
-/** Items a reviewer of the current step has still to decide, whoever's turn it is. */
-function openItems(state: EngineState, step: FrozenStep, userId: UserId): string[] {
-  return state.items
-    .filter(
-      (item) =>
-        item.status === "pending" &&
-        stepOutcome(step, state.currentStep, item.id, state.decisions) === "pending" &&
-        !state.decisions.some(
-          (d) =>
-            d.stepIndex === state.currentStep && d.itemId === item.id && d.reviewerId === userId,
-        ),
-    )
+/** The current step's open work, computed once per state (not once per reviewer). */
+interface CurrentView {
+  step: FrozenStep;
+  /** Items the reviewer has still to decide at this step, whoever's turn it is. */
+  open: (userId: UserId) => string[];
+  /** The tier whose turn it is: the first with a reviewer who has an open item; -1 if none. */
+  tier: number;
+}
+
+function currentView(state: EngineState): CurrentView | null {
+  if (state.status !== "in_review") return null;
+  const step = state.steps[state.currentStep];
+  if (!step) return null;
+  const outcome = outcomesAt(step, state.currentStep, state.decisions);
+  const decided = new Set<string>();
+  for (const d of state.decisions) {
+    if (d.stepIndex === state.currentStep) decided.add(`${d.itemId}\u0000${d.reviewerId}`);
+  }
+  const openIds = state.items
+    .filter((item) => item.status === "pending" && outcome(item.id) === "pending")
     .map((item) => item.id);
+  const open = (userId: UserId) => openIds.filter((id) => !decided.has(`${id}\u0000${userId}`));
+  const reviewers = new Set(step.reviewerIds);
+  const tier = tiersOf(step).findIndex((t) =>
+    t.some((id) => reviewers.has(id) && open(id).length > 0),
+  );
+  return { step, open, tier };
+}
+
+/** Whether the user may act now in the view: a reviewer of the step, in the current turn. */
+function inTurn(view: CurrentView, userId: UserId): boolean {
+  if (!view.step.reviewerIds.includes(userId)) return false;
+  if (view.step.agreement !== "sequence") return true;
+  return view.tier >= 0 && (tiersOf(view.step)[view.tier] ?? []).includes(userId);
 }
 
 /**
@@ -93,48 +130,39 @@ function openItems(state: EngineState, step: FrozenStep, userId: UserId): string
  * has an item to decide. -1 when the request is not in review or nobody has anything left.
  */
 export function activeTier(state: EngineState): number {
-  if (state.status !== "in_review") return -1;
-  const step = state.steps[state.currentStep];
-  if (!step) return -1;
-  return tiersOf(step).findIndex((tier) =>
-    tier.some((id) => step.reviewerIds.includes(id) && openItems(state, step, id).length > 0),
-  );
+  return currentView(state)?.tier ?? -1;
 }
 
 /** Whether the user is a reviewer of the current step whose turn it is. */
 export function isReviewer(state: EngineState, userId: UserId): boolean {
-  if (state.status !== "in_review") return false;
-  const step = state.steps[state.currentStep];
-  if (!step?.reviewerIds.includes(userId)) return false;
-  if (step.agreement !== "sequence") return true;
-  const tier = activeTier(state);
-  return tier >= 0 && (tiersOf(step)[tier] ?? []).includes(userId);
+  const view = currentView(state);
+  return !!view && inTurn(view, userId);
 }
 
 /** Items the user can still decide on at the current step. */
 export function decidableItems(state: EngineState, userId: UserId): string[] {
-  if (!isReviewer(state, userId)) return [];
-  return openItems(state, currentStepOf(state), userId);
+  const view = currentView(state);
+  return view && inTurn(view, userId) ? view.open(userId) : [];
 }
 
 /** Reviewers of the current step who still have something to decide now. */
 export function pendingReviewers(state: EngineState): UserId[] {
   if (state.status !== "in_review") return [];
-  const step = currentStepOf(state);
-  return step.reviewerIds.filter((id) => decidableItems(state, id).length > 0);
+  currentStepOf(state);
+  const view = currentView(state);
+  if (!view) return [];
+  return view.step.reviewerIds.filter((id) => inTurn(view, id) && view.open(id).length > 0);
 }
 
 /** "sequence" only: reviewers of the current step whose turn is still to come. */
 export function waitingReviewers(state: EngineState): UserId[] {
   if (state.status !== "in_review") return [];
-  const step = currentStepOf(state);
-  if (step.agreement !== "sequence") return [];
-  const tier = activeTier(state);
-  if (tier < 0) return [];
-  return tiersOf(step)
-    .slice(tier + 1)
+  const view = currentView(state);
+  if (!view || view.step.agreement !== "sequence" || view.tier < 0) return [];
+  return tiersOf(view.step)
+    .slice(view.tier + 1)
     .flat()
-    .filter((id) => step.reviewerIds.includes(id));
+    .filter((id) => view.step.reviewerIds.includes(id));
 }
 
 /** Throws unless the user is a reviewer of the current step whose turn it is. */
@@ -168,7 +196,8 @@ function settle(state: EngineState, events: EngineEvent[]): EngineState {
       return { ...next, status };
     }
     const step = currentStepOf(next);
-    const outcomes = pending.map((i) => stepOutcome(step, next.currentStep, i.id, next.decisions));
+    const outcome = outcomesAt(step, next.currentStep, next.decisions);
+    const outcomes = pending.map((i) => outcome(i.id));
     if (outcomes.includes("pending")) return next;
     // Every remaining item passed this step.
     if (next.currentStep === next.steps.length - 1) {
@@ -204,6 +233,12 @@ export function decide(state: EngineState, input: DecisionInput): Transition {
     throw new ApprovalError("DUPLICATE_ITEM", "An item was selected more than once.");
   }
   const byId = new Map(state.items.map((i) => [i.id, i]));
+  const before = outcomesAt(step, state.currentStep, state.decisions);
+  const mine = new Set(
+    state.decisions
+      .filter((d) => d.stepIndex === state.currentStep && d.reviewerId === input.reviewerId)
+      .map((d) => d.itemId),
+  );
   for (const itemId of input.itemIds) {
     const item = byId.get(itemId);
     if (!item)
@@ -213,17 +248,10 @@ export function decide(state: EngineState, input: DecisionInput): Transition {
     if (item.status !== "pending") {
       throw new ApprovalError("ITEM_NOT_PENDING", "An item was already resolved.", { itemId });
     }
-    if (
-      state.decisions.some(
-        (d) =>
-          d.stepIndex === state.currentStep &&
-          d.itemId === itemId &&
-          d.reviewerId === input.reviewerId,
-      )
-    ) {
+    if (mine.has(itemId)) {
       throw new ApprovalError("ALREADY_DECIDED", "You already decided on an item.", { itemId });
     }
-    if (stepOutcome(step, state.currentStep, itemId, state.decisions) !== "pending") {
+    if (before(itemId) !== "pending") {
       throw new ApprovalError(
         "ITEM_RESOLVED_AT_STEP",
         "An item was already resolved at this step.",
@@ -241,9 +269,10 @@ export function decide(state: EngineState, input: DecisionInput): Transition {
     decision: input.decision,
   }));
   const decisions = [...state.decisions, ...added];
+  const chosen = new Set(input.itemIds);
+  const after = outcomesAt(step, state.currentStep, decisions);
   const items = state.items.map((item) =>
-    input.itemIds.includes(item.id) &&
-    stepOutcome(step, state.currentStep, item.id, decisions) === "rejected"
+    chosen.has(item.id) && after(item.id) === "rejected"
       ? { ...item, status: "rejected" as const }
       : item,
   );

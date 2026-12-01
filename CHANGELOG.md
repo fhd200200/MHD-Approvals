@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.4] - 2026-12-01
+
+### Changed
+
+- Database: new `numberFormat` (processes) and `number` (requests) columns and a `mhdApprovalCounters` collection. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
+
 ### Added
 
 - Request numbers per process (`numberFormat`, e.g. `LPO-{YYYY}-{seq:5}` → `LPO-2026-00001`): consecutive per process, restarting each year or month when the format shows it, kept on resubmission, with a live preview in the process editor. Shown in the list, the request page, the approval actions block, notifications and the workflow trigger (`request.number`); requests without a number show `#<id>`.

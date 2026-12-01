@@ -286,15 +286,13 @@ export class ApprovalService {
       order: [["id", "ASC"]],
       ...(transaction ? { transaction } : {}),
     });
-    return rows.map(
-      (r): HistoryEntry => ({
-        id: String(r.get("id")),
-        processId: String(r.get("processId")),
-        initiatorId: r.get("initiatorId") as string,
-        status: r.get("status") as RequestStatus,
-        sequence: Number(r.get("id")),
-      }),
-    );
+    return rows.map((r): HistoryEntry => ({
+      id: String(r.get("id")),
+      processId: String(r.get("processId")),
+      initiatorId: r.get("initiatorId") as string,
+      status: r.get("status") as RequestStatus,
+      sequence: Number(r.get("id")),
+    }));
   }
 
   async submit(

@@ -75,8 +75,7 @@ async function fieldOptions(
   names: string[],
 ): Promise<ModelOptions[]> {
   const Item = model.flowEngine.getModelClass(itemClass) as unknown as
-    | { defineChildren?: DefineChildren }
-    | undefined;
+    { defineChildren?: DefineChildren } | undefined;
   if (!Item?.defineChildren) return [];
   const menu = await Item.defineChildren(model.context);
   const byKey = new Map(menu.map((m) => [m.key, m]));

@@ -191,6 +191,42 @@ describe("approval matrix", () => {
     }
   });
 
+  it("refuses rather than decide on a partial matrix", async () => {
+    const managerId = w.users.manager.get("id") as number;
+    await w.app.db.getRepository("approvalMatrix").createMany({
+      records: Array.from({ length: 1001 }, () => ({
+        projectId: projectA,
+        userId: managerId,
+        roleName: "projectManager",
+        approvalType: "BULK",
+        approvalOrder: 1,
+        isActive: true,
+      })),
+    });
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "Bulk",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [steps[0]],
+        matrix: { ...matrix, typeValue: "BULK" },
+        lockAfterApproval: false,
+      },
+    });
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-bulk", total: 1, projectId: projectA },
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status).toBe(422);
+    expect(res.error?.message).toMatch(/More than 1000 rows/);
+  });
+
   it("validates the matrix settings", async () => {
     const root = await w.as("root");
     const save = (values: Record<string, unknown>) =>

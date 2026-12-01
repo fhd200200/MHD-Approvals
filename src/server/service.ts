@@ -72,6 +72,9 @@ interface ProcessRow {
 
 const plain = (row: Model) => row.get({ plain: true }) as Data;
 
+/** At most this many approval matrix rows are read for one submission. */
+export const MATRIX_ROW_LIMIT = 1000;
+
 /** The choices of a select-like field, as `{ enum: [{ value, label }] }` (or nothing). */
 function choicesOf(uiSchema: Data | undefined): {
   enum?: Array<{ value: unknown; label: string }>;
@@ -983,6 +986,21 @@ export class ApprovalService {
     }
     const role = table.getField(m.roleField);
     const user = table.getField(m.userField);
+    // The related role's key: the association's own target key, else the target's key.
+    const roleTarget = isAssociation(role)
+      ? this.db.getCollection(role?.target as string)
+      : undefined;
+    const roleKey = roleTarget
+      ? ((role?.options.targetKey as string | undefined) ??
+        (roleTarget.options.filterTargetKey as string | undefined) ??
+        primaryKey(roleTarget))
+      : undefined;
+    // Only rows with one of the steps' roles (list-valued plain fields are matched below).
+    const wanted = [...new Set(steps.flatMap((s) => s.matrixRoles ?? []))];
+    if (roleKey) filter.push({ [`${m.roleField}.${roleKey}`]: { $in: wanted } });
+    else if (role?.type !== "array" && role?.type !== "json") {
+      filter.push({ [m.roleField]: { $in: wanted } });
+    }
     const appends = [
       ...(isAssociation(role) ? [m.roleField] : []),
       ...(isAssociation(user) ? [m.userField] : []),
@@ -991,18 +1009,18 @@ export class ApprovalService {
       filter: filter.length ? { $and: filter } : {},
       ...(appends.length ? { appends } : {}),
       sort: [...(m.orderField ? [m.orderField] : []), primaryKey(table)],
-      limit: 1000,
+      limit: MATRIX_ROW_LIMIT + 1,
       transaction,
     });
+    // Never decide on a partial list: a reviewer beyond the limit could be missed.
+    if (rows.length > MATRIX_ROW_LIMIT) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        `More than ${MATRIX_ROW_LIMIT} rows of the approval matrix match this record. Narrow the matrix (document type, matching fields, active rows).`,
+      );
+    }
 
     // The role values of a row: plain value(s), or the related roles' keys.
-    const roleKey =
-      (isAssociation(role) &&
-        ((this.db.getCollection(role?.target as string)?.options.filterTargetKey as
-          | string
-          | undefined) ??
-          primaryKey(this.db.getCollection(role?.target as string)))) ||
-      undefined;
     const rolesOf = (row: Data): string[] => {
       const value = row[m.roleField];
       const list = Array.isArray(value) ? value : [value];

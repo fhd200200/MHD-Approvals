@@ -194,3 +194,45 @@ test("a reviewer without UI-editor rights sees the designed page and decides fro
   await expect(designed.getByText("Approved", { exact: true }).first()).toBeVisible();
   await close();
 });
+
+test("a reviewer who submits their own request is notified in the app", async ({ request }) => {
+  const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("notificationChannels:create", {
+    name: "e2e_inbox",
+    title: "Approvals inbox",
+    notificationType: "in-app-message",
+    options: {},
+  });
+  const me = await admin<{ id: number }>("auth:check");
+  const process = await admin<{ id: number }>("mhdApprovals:saveProcess", {
+    values: {
+      title: "Self review",
+      collectionName: "e2e_subcontractors",
+      mode: "record",
+      titleField: "subcontractor_code",
+      initiators: { userIds: [], roleNames: [] },
+      steps: [{ id: "s1", title: "Me", agreement: "all", reviewerIds: [String(me.id)] }],
+      notificationChannel: "e2e_inbox",
+    },
+  });
+  const sub = await admin<{ id: number }>("e2e_subcontractors:create", {
+    subcontractor_code: "SUB-8",
+  });
+  const submitted = await admin<{ id: number }>("mhdApprovals:submit", {
+    processId: process.id,
+    sourceKey: sub.id,
+  });
+  const title = `Your approval is needed: Self review #${submitted.id}`;
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get("/api/myInAppMessages:list", {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        });
+        const body = (await res.json()) as { data?: { messages?: Array<{ title: string }> } };
+        return (body.data?.messages ?? []).map((m) => m.title);
+      },
+      { timeout: 45_000 },
+    )
+    .toContain(title);
+});

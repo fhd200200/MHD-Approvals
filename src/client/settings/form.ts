@@ -80,9 +80,17 @@ export function emptyStep(existing: string[] = []): FormStep {
   };
 }
 
-export function emptyForm(): FormValues {
+/** The channel a new process uses: the first in-app channel, else none. */
+export function defaultChannel(
+  channels: Array<{ name: string; type: string }>,
+): string | undefined {
+  return channels.find((c) => c.type === "in-app-message")?.name;
+}
+
+export function emptyForm(notificationChannel?: string): FormValues {
   return {
     title: "",
+    ...(notificationChannel ? { notificationChannel } : {}),
     mode: "record",
     initiatorUserIds: [],
     initiatorRoles: [],

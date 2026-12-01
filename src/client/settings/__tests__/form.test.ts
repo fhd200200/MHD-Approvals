@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MetadataField, ProcessRow } from "../../api";
 import {
+  defaultChannel,
   emptyForm,
   emptyStep,
   fieldChoices,
@@ -189,5 +190,19 @@ describe("process form conversion", () => {
     expect(choices.itemsFields.map((f) => f.name)).toEqual(["lines"]);
     expect(choices.reviewerFields.map((f) => f.name)).toEqual(["manager", "watchers"]);
     expect(choices.conditionFields.map((f) => f.name)).toEqual(["code", "total", "urgent", "data"]);
+  });
+});
+
+describe("default notification channel", () => {
+  it("uses the first in-app channel for a new process", () => {
+    const channels = [
+      { name: "mail", type: "email" },
+      { name: "inbox", type: "in-app-message" },
+      { name: "inbox2", type: "in-app-message" },
+    ];
+    expect(defaultChannel(channels)).toBe("inbox");
+    expect(emptyForm(defaultChannel(channels)).notificationChannel).toBe("inbox");
+    expect(defaultChannel([{ name: "mail", type: "email" }])).toBeUndefined();
+    expect(emptyForm()).not.toHaveProperty("notificationChannel");
   });
 });

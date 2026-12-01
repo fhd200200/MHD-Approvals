@@ -21,6 +21,7 @@ import {
   LIST_VALUE,
   NO_VALUE,
   operatorsFor,
+  defaultChannel,
   emptyForm,
   emptyStep,
   fieldChoices,
@@ -68,7 +69,12 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
   const [section, setSection] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
-  const initialValues = useMemo(() => (process ? toFormValues(process) : emptyForm()), [process]);
+  const initialValues = useMemo(
+    () =>
+      process ? toFormValues(process) : emptyForm(defaultChannel(metadata.notificationChannels)),
+    [process, metadata.notificationChannels],
+  );
+  const channel = Form.useWatch("notificationChannel", form) as string | undefined;
 
   const collectionName = Form.useWatch("collectionName", form) ?? initialValues.collectionName;
   const mode = Form.useWatch("mode", form) ?? initialValues.mode;
@@ -320,6 +326,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           >
             <Select
               allowClear
+              data-testid="mhd-notification-channel"
               placeholder={t("No notifications")}
               options={metadata.notificationChannels.map((c) => ({
                 value: c.name,
@@ -327,6 +334,22 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
               }))}
             />
           </Form.Item>
+          {!channel && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              data-testid="mhd-no-channel-warning"
+              message={t("Without a notification channel, no one is notified.")}
+              description={
+                metadata.notificationChannels.length === 0
+                  ? t(
+                      'Create a channel in Settings > Notification manager (type "In-app message"), then choose it here.',
+                    )
+                  : t("Choose a channel to tell reviewers when a request waits for them.")
+              }
+            />
+          )}
           <Form.Item
             name="lockAfterApproval"
             label={t("Keep the record locked after approval")}

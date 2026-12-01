@@ -179,7 +179,10 @@ test("an administrator sets up a two-step line-item process", async ({ page }) =
   await docShot(page, "process-steps");
   await drawer.getByRole("button", { name: "Next" }).click();
 
-  // Notifications and options, then review and save.
+  // Notifications and options (a fresh NocoBase has no channel: say so), then review and save.
+  await expect(drawer.getByTestId("mhd-no-channel-warning")).toContainText(
+    "Create a channel in Settings > Notification manager",
+  );
   await drawer.getByRole("button", { name: "Next" }).click();
   await docShot(page, "process-review");
   await page.getByTestId("mhd-save-process").click();
@@ -300,8 +303,15 @@ test("finance approves from the list; the order is partially approved and stays 
   const list = page.getByTestId("mhd-requests-list");
   await expect(list).toContainText("PO-100");
   await docShot(page, "requests-list");
-  await list.locator("tbody tr", { hasText: "PO-100" }).click();
+  const row = list.locator("tbody tr", { hasText: "PO-100" });
+  await expect(row).toContainText(/#\d+/);
+  const number = ((await row.locator("td").first().textContent()) ?? "").trim();
+  await row.click();
   await page.waitForURL(/\/admin\/mhd-approvals\/requests\/\d+$/);
+  // The request's number: in the list, the page title and the request's details.
+  expect(page.url().endsWith(`/requests/${number.slice(1)}`)).toBe(true);
+  await expect(page.locator("h3")).toContainText(number);
+  await expect(page.getByTestId("mhd-request-number")).toHaveText(number);
 
   const requestPage = page.getByTestId("mhd-request-page");
   await expect(requestPage).toContainText("Gaming chair");

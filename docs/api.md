@@ -115,7 +115,8 @@ When a process has a `notificationChannel`, the plugin sends:
 | A reviewer returns the request          | The initiator                      | `Returned to you: <process> #<id>`                              |
 | The initiator withdraws the request     | Reviewers whose task was cancelled | `Withdrawn: <process> #<id>`                                    |
 
-- The person who acted is never notified of their own action.
+- The person who acted is not notified of their own action, except of a task it gives them: a reviewer who submits their own request, or who is also a reviewer of the next step, is told the request waits for them.
+- Without a `notificationChannel` nothing is sent. A new NocoBase has no channel: create one in **Notification manager** (type "In-app message"). The process editor picks the first in-app channel for a new process and warns when none is chosen.
 - Messages name the process and the request number only. Record values (including the title field) are never copied into a notification, because a recipient's role may not allow reading them. The reviewer's comment is included for returns and completions.
 - The text is English or Arabic, following the application's default language.
 - The message has `title`, `content` and `options.url` (in-app channel) and `subject`, `contentType: "text"`, `text` (e-mail channel). The link is `/admin/mhd-approvals/requests/<id>`.

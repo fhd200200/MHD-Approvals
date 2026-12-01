@@ -57,6 +57,9 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
 
   const title = (
     <Typography.Title level={3} style={{ marginTop: 0 }}>
+      <Typography.Text type="secondary" style={{ fontSize: "inherit", fontWeight: "normal" }}>
+        #{detail.id}
+      </Typography.Text>{" "}
       {detail.title}{" "}
       <Tag color={STATUS_COLOR[detail.status]} style={{ verticalAlign: "middle" }}>
         {t(STATUS_TEXT[detail.status])}

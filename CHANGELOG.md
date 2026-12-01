@@ -6,6 +6,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- The request number (`#12`): in the "Approval requests" list, the request page's title, and the request details of the "Approval actions" block.
+- The process editor picks the first in-app notification channel for a new process, and warns when no channel is chosen (no one is notified then), saying how to create one when there is none.
+
+### Fixed
+
+- A reviewer who submitted the request (or approved the previous step) was not told that the request now waits for them: "Your approval is needed" is now sent to every reviewer of the step that starts.
+
+### Added
+
 - Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, with Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.
 - `get` returns `itemsField` (the process's line items association, mode `items`) and `snapshot.fields` (the snapshot's business fields with their titles, kind and choices).
 

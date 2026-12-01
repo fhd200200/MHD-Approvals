@@ -11,8 +11,8 @@ Approval workflows for **NocoBase 2.x** (modern client): approve or reject indiv
 - **Sequential steps** with parallel reviewers and **All / Any** agreement rules.
 - **Conditional steps** (for example, “Finance only when total ≥ 10,000”) and reviewers taken from record fields.
 - **Record locking:** the record and its items cannot be edited while in review, or after approval.
-- **Native NocoBase review pages:** design the review screen with the standard NocoBase page designer; the plugin adds approval blocks and actions.
-- **Notifications** through NocoBase Notification Manager, and an optional **Workflow** bridge.
+- **Native NocoBase review pages:** design the review screen with the standard NocoBase page designer; the plugin adds approval blocks and actions, and each process can replace the built-in request page with a page designed in the UI editor.
+- **Notifications** through NocoBase Notification Manager, and an optional **Workflow** bridge: an "Approval event" trigger and a "Submit for approval" node.
 - English and Arabic (RTL) interface.
 
 ## Requirements

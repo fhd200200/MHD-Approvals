@@ -39,6 +39,7 @@ beforeAll(async () => {
       initiators: { userIds: [idOf(w.users.bob)] },
       steps: [{ id: "s1", title: "Manager", agreement: "all", reviewerField: "manager" }],
       lockAfterApproval: false,
+      customPage: true,
     },
   });
   expect(record.status, JSON.stringify(record.error)).toBe(200);
@@ -152,11 +153,15 @@ describe("line-item approval", () => {
 
     let view = (await call(manager, "get", { requestId })).data as {
       version: number;
+      processId: number;
+      customPage: boolean;
       items: Array<{ key: string }>;
       permissions: { decidableItemKeys: string[] };
       snapshot: { record: Record<string, unknown> };
     };
     expect(view.permissions.decidableItemKeys).toHaveLength(3);
+    // The request page follows the process's setting (off by default).
+    expect(view).toMatchObject({ processId: lineProcessId, customPage: false });
     expect(view.snapshot.record).toHaveProperty("code", "PO-1");
     expect(view.snapshot.record).not.toHaveProperty("secretToken");
     const [laptop, mouse, desk] = view.items.map((i) => i.key);
@@ -345,7 +350,12 @@ describe("record locking", () => {
     const { data } = await call(bob, "submit", { processId: recordProcessId, sourceKey: order.id });
     const requestId = (data as { id: number }).id;
     const manager = await w.as("manager");
-    const view = (await call(manager, "get", { requestId })).data as { version: number };
+    const view = (await call(manager, "get", { requestId })).data as {
+      version: number;
+      processId: number;
+      customPage: boolean;
+    };
+    expect(view).toMatchObject({ processId: recordProcessId, customPage: true });
     const itemKeyed = await call(manager, "decide", {
       requestId,
       version: view.version,

@@ -4,7 +4,9 @@ import { availableActions, commentRequired, decisionItemKeys, timeline } from ".
 
 const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
   id: 1,
+  processId: 1,
   processTitle: "P",
+  customPage: false,
   mode: "record",
   sourceCollection: "orders",
   sourceKey: "1",

@@ -137,12 +137,21 @@ export class SubmitForApprovalInstruction {
     private readonly service: () => ApprovalService,
   ) {}
 
+  /**
+   * Called when the node is saved, including when it is first added (with an empty
+   * config): only a value that is present is checked. Missing values fail the job at run time.
+   */
   validateConfig(config: Data): Record<string, string> | null {
     const errors: Record<string, string> = {};
-    for (const key of ["processId", "sourceKey", "initiatorId"]) {
-      if (config?.[key] === undefined || config[key] === null || config[key] === "") {
-        errors[key] = `${key} is required`;
-      }
+    const processId = config?.processId;
+    if (
+      processId !== undefined &&
+      processId !== null &&
+      processId !== "" &&
+      !(typeof processId === "string" && processId.includes("{{")) &&
+      !(Number.isSafeInteger(Number(processId)) && Number(processId) > 0)
+    ) {
+      errors.processId = "processId must be a process id";
     }
     return Object.keys(errors).length ? errors : null;
   }

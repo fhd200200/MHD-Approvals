@@ -28,6 +28,8 @@ const required = [
   // Without this file the whole NocoBase application fails to load.
   "package/dist/client/index.js",
   "package/dist/client-v2/index.js",
+  // Read by the Plugin Manager's dependency check: without it the plugin shows as incompatible.
+  "package/dist/externalVersion.js",
 ];
 const missing = required.filter((f) => !entries.includes(f));
 const maps = entries.filter((f) => f.endsWith(".map"));

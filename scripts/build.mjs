@@ -6,7 +6,7 @@
 // Both are AMD modules for NocoBase's RequireJS loader; the libraries the host shares
 // (React, antd, flow-engine…) are external.
 import { build } from "esbuild";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const minify = !process.argv.includes("--dev");
 
@@ -47,8 +47,32 @@ const HOST_MODULES = [
 
 const banner = `/* MHD Approvals — built ${new Date().toISOString().slice(0, 10)} */`;
 
+/** Bare package name of an import: "react/jsx-runtime" → "react", "@a/b/c" → "@a/b". */
+const packageOf = (path) =>
+  path
+    .split("/")
+    .slice(0, path.startsWith("@") ? 2 : 1)
+    .join("/");
+
+/** External packages the bundle imports, from esbuild's metafile. */
+function externalsOf(metafile) {
+  const used = new Set();
+  for (const input of Object.values(metafile.inputs)) {
+    for (const imported of input.imports) {
+      if (
+        imported.external &&
+        !imported.path.startsWith("<") &&
+        !imported.path.startsWith("node:")
+      ) {
+        used.add(imported.path);
+      }
+    }
+  }
+  return used;
+}
+
 async function buildServer() {
-  await build({
+  const result = await build({
     entryPoints: ["src/server/index.ts"],
     outfile: "dist/server/index.js",
     bundle: true,
@@ -56,10 +80,12 @@ async function buildServer() {
     format: "cjs",
     target: "node20",
     sourcemap: true,
+    metafile: true,
     external: ["@nocobase/*", "sequelize"],
     banner: { js: banner },
     logLevel: "info",
   });
+  return externalsOf(result.metafile);
 }
 
 /**
@@ -80,12 +106,7 @@ async function buildClient(entry, outfile, host) {
     external: host,
     logLevel: "info",
   });
-  const used = new Set();
-  for (const input of Object.values(result.metafile.inputs)) {
-    for (const imported of input.imports) {
-      if (imported.external && !imported.path.startsWith("<")) used.add(imported.path);
-    }
-  }
+  const used = externalsOf(result.metafile);
   const unknown = [...used].filter((name) => !host.includes(name));
   if (unknown.length) throw new Error(`Not provided by the host: ${unknown.join(", ")}`);
   const deps = [...used].sort();
@@ -107,10 +128,28 @@ ${code}
 `;
   await mkdir(outfile.slice(0, outfile.lastIndexOf("/")), { recursive: true });
   await writeFile(outfile, wrapped);
+  return used;
+}
+
+/**
+ * dist/externalVersion.js: the version of every host package the plugin was built
+ * against. The Plugin Manager's dependency check reads it, and without it reports the
+ * plugin as incompatible (with an empty table).
+ */
+async function writeExternalVersion(imports) {
+  const versions = {};
+  for (const name of [...new Set([...imports].map(packageOf))].sort()) {
+    const pkg = JSON.parse(await readFile(`node_modules/${name}/package.json`, "utf8"));
+    versions[name] = pkg.version;
+  }
+  await writeFile(
+    "dist/externalVersion.js",
+    `module.exports = ${JSON.stringify(versions, null, 2)};\n`,
+  );
 }
 
 await rm("dist", { recursive: true, force: true });
-await Promise.all([
+const imports = await Promise.all([
   buildServer(),
   // The main application (NocoBase 2.x "/admin"), which hosts flow-engine pages.
   buildClient("src/client/index.tsx", "dist/client/index.js", [
@@ -120,3 +159,4 @@ await Promise.all([
   // The standalone client-v2 application.
   buildClient("src/client-v2/index.tsx", "dist/client-v2/index.js", HOST_MODULES),
 ]);
+await writeExternalVersion(imports.flatMap((set) => [...set]));

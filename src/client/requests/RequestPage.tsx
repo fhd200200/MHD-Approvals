@@ -20,6 +20,7 @@ import { RequestTimeline } from "../review/RequestTimeline";
 import { ReviewActions } from "../review/ReviewActions";
 import { useRequest } from "../review/useRecordRequest";
 import { STATUS_TEXT } from "../submit/options";
+import { DesignedPage } from "./DesignedPage";
 import { displayValue, parseRequestId } from "./paths";
 
 type SnapshotItem = { key: string; values: Record<string, unknown> };
@@ -53,6 +54,33 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
   if (error) return <Alert type="error" showIcon message={error.message} style={{ margin: 24 }} />;
   if (detail === undefined) return <Spin style={{ margin: 24 }} />;
 
+  const title = (
+    <Typography.Title level={3} style={{ marginTop: 0 }}>
+      {detail.title}{" "}
+      <Tag color={STATUS_COLOR[detail.status]} style={{ verticalAlign: "middle" }}>
+        {t(STATUS_TEXT[detail.status])}
+      </Tag>
+    </Typography.Title>
+  );
+
+  // The page designed for this process in the UI editor (its back arrow goes back).
+  if (detail.customPage) {
+    return (
+      <div style={{ padding: 24 }} data-testid="mhd-request-page">
+        {title}
+        <DesignedPage
+          onBack={() => navigate(-1)}
+          record={{
+            processId: detail.processId,
+            requestId: detail.id,
+            collectionName: detail.sourceCollection,
+            sourceKey: detail.sourceKey,
+          }}
+        />
+      </div>
+    );
+  }
+
   const record = Object.entries(detail.snapshot.record);
   const itemStatus = new Map(detail.items.map((i) => [String(i.key), i.status]));
   const itemFields = [
@@ -62,12 +90,7 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
   return (
     <div style={{ padding: 24 }} data-testid="mhd-request-page">
       {back}
-      <Typography.Title level={3} style={{ marginTop: 0 }}>
-        {detail.title}{" "}
-        <Tag color={STATUS_COLOR[detail.status]} style={{ verticalAlign: "middle" }}>
-          {t(STATUS_TEXT[detail.status])}
-        </Tag>
-      </Typography.Title>
+      {title}
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <Card size="small">
           <ReviewActions api={api} requestId={detail.id} />

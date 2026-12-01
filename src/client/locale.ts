@@ -164,6 +164,42 @@ export const AR: Record<string, string> = {
     "لا يوجد بين البنود المحددة ما ينتظر قرارك.",
   "Skipped, not waiting for your decision: {{count}}": "تم تخطي بنود لا تنتظر قرارك: {{count}}",
   "Enter a value.": "أدخل قيمة.",
+  // Workflow
+  "Approval event": "حدث اعتماد",
+  "Runs after an approval is submitted, decided, returned, withdrawn or completed.":
+    "يعمل بعد إرسال طلب اعتماد أو اتخاذ قرار فيه أو إرجاعه أو سحبه أو اكتماله.",
+  "Submits a record to an approval process.": "يرسل سجلًا إلى مسار اعتماد.",
+  "Leave empty to run for every process.": "اتركه فارغًا ليعمل مع كل المسارات.",
+  "All processes": "كل المسارات",
+  Events: "الأحداث",
+  "Leave empty to run on every event.": "اتركه فارغًا ليعمل مع كل الأحداث.",
+  "All events": "كل الأحداث",
+  Resubmitted: "أُعيد إرساله",
+  "Decision made": "اتُّخذ قرار",
+  "Moved to the next step": "انتقل للمرحلة التالية",
+  "Completed (approved or rejected)": "اكتمل (معتمد أو مرفوض)",
+  "Record ID": "رقم السجل",
+  "The primary key of the record to submit, in the process's collection.":
+    "المفتاح الأساسي للسجل المرسل، في جدول المسار.",
+  "Submitted by (user ID)": "المرسل (رقم المستخدم)",
+  "Must be allowed to submit in this process.": "يجب أن يكون مسموحًا له بالإرسال في هذا المسار.",
+  Event: "الحدث",
+  "Actor ID": "رقم المستخدم المنفّذ",
+  "Event data": "بيانات الحدث",
+  "Final status": "الحالة النهائية",
+  Step: "المرحلة",
+  Decision: "القرار",
+  "From step": "من المرحلة",
+  "To step": "إلى المرحلة",
+  "Previous request ID": "رقم الطلب السابق",
+  Request: "الطلب",
+  "Request ID": "رقم الطلب",
+  "Process ID": "رقم المسار",
+  Version: "النسخة",
+  "Design the request page": "تصميم صفحة الطلب",
+  "When on, the request page shows the page you design with the UI editor (open a request of this process and turn on the UI editor). When off, the built-in page is shown.":
+    "عند التفعيل تعرض صفحة الطلب الصفحة التي تصممها بمحرر الواجهة (افتح طلبًا من هذا المسار وفعّل محرر الواجهة). عند الإيقاف تظهر الصفحة الافتراضية.",
+  "Text; variables can be inserted as {{…}}.": "نص؛ يمكن إدراج متغيرات بالصيغة {{…}}.",
 };
 
 /** Registers the texts with the application's i18next instance. */

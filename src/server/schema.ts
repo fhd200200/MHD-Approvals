@@ -25,6 +25,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "steps", type: "json", allowNull: false, defaultValue: [] },
       { name: "lockAfterApproval", type: "boolean", allowNull: false, defaultValue: true },
       { name: "notificationChannel", type: "string" },
+      // Request page: the page designed in the UI editor instead of the built-in one.
+      { name: "customPage", type: "boolean", allowNull: false, defaultValue: false },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
     ],

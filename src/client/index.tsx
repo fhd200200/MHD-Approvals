@@ -15,6 +15,7 @@ import {
 import { REQUEST_ROUTE } from "./requests/paths";
 import { RequestPage } from "./requests/RequestPage";
 import { ProcessesPage } from "./settings/ProcessesPage";
+import { registerWorkflow } from "./workflow";
 
 /** Plugin for NocoBase's main application, which hosts the flow-engine pages. */
 export default class MhdApprovalsClient extends Plugin {
@@ -30,6 +31,8 @@ export default class MhdApprovalsClient extends Plugin {
       RejectSelectedActionModel,
       SubmitForApprovalActionModel,
     });
+    // "Approval event" trigger and "Submit for approval" node, when Workflow is enabled.
+    registerWorkflow(this.app as never, api);
     // Request page; server notifications link here.
     this.app.router.add("admin.mhd-approvals-request", {
       path: REQUEST_ROUTE,

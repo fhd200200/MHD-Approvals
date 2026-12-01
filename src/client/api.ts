@@ -27,6 +27,7 @@ export interface ProcessRow {
   steps: StepRow[];
   lockAfterApproval: boolean;
   notificationChannel?: string | null;
+  customPage: boolean;
   enabled: boolean;
   revision: number;
 }
@@ -101,7 +102,10 @@ export interface RequestEvent {
 /** `get`: a request as the reader may see it. */
 export interface RequestDetail {
   id: number;
+  processId: number;
   processTitle: string;
+  /** The process shows the request page designed in the UI editor. */
+  customPage: boolean;
   mode: "record" | "items";
   sourceCollection: string;
   sourceKey: string;

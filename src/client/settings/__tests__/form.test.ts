@@ -58,6 +58,7 @@ const row: ProcessRow = {
   ],
   lockAfterApproval: true,
   notificationChannel: null,
+  customPage: true,
   enabled: true,
   revision: 4,
 };
@@ -100,6 +101,7 @@ describe("process form conversion", () => {
         },
       ],
       lockAfterApproval: true,
+      customPage: true,
       enabled: true,
     });
   });

@@ -58,6 +58,7 @@ interface ProcessRow {
   steps: StepDefinition[];
   lockAfterApproval: boolean;
   notificationChannel?: string | null;
+  customPage: boolean;
   enabled: boolean;
   revision: number;
 }
@@ -713,6 +714,9 @@ export class ApprovalService {
         .findAll({ where: { requestId }, order: [["id", "ASC"]] }),
     ]);
     const initiatorId = request.get("initiatorId") as string;
+    const process = await this.store
+      .model("mhdApprovalProcesses")
+      .findOne({ where: { id: request.get("processId") }, attributes: ["customPage"] });
     const names = await this.store.userNames([
       initiatorId,
       ...state.steps.flatMap((s) => s.reviewerIds),
@@ -723,8 +727,10 @@ export class ApprovalService {
 
     return {
       id: request.get("id"),
-      processId: request.get("processId"),
+      processId: Number(request.get("processId")),
       processTitle: request.get("processTitle"),
+      // Show the process's designed page (a deleted process falls back to the built-in one).
+      customPage: process?.get("customPage") === true,
       mode: request.get("mode"),
       sourceCollection,
       sourceKey,

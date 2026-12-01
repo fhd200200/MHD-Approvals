@@ -43,6 +43,7 @@ export interface FormValues {
   steps: FormStep[];
   notificationChannel?: string;
   lockAfterApproval: boolean;
+  customPage: boolean;
   enabled: boolean;
 }
 
@@ -87,6 +88,7 @@ export function emptyForm(): FormValues {
     initiatorRoles: [],
     steps: [emptyStep()],
     lockAfterApproval: true,
+    customPage: false,
     enabled: true,
   };
 }
@@ -133,6 +135,7 @@ export function toFormValues(row: ProcessRow): FormValues {
     })),
     notificationChannel: row.notificationChannel ?? undefined,
     lockAfterApproval: row.lockAfterApproval,
+    customPage: row.customPage ?? false,
     enabled: row.enabled,
   };
 }
@@ -203,6 +206,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     })),
     lockAfterApproval: values.lockAfterApproval,
     ...(values.notificationChannel ? { notificationChannel: values.notificationChannel } : {}),
+    customPage: values.customPage,
     enabled: values.enabled,
   };
 }

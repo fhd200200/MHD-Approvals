@@ -49,6 +49,17 @@ export const AR: Record<string, string> = {
   Agreement: "قاعدة الموافقة",
   "All reviewers must approve": "يجب موافقة جميع المراجعين",
   "One approval is enough": "تكفي موافقة واحدة",
+  "In order, one after another": "بالترتيب، واحد بعد الآخر",
+  "Reviewers decide in the order of the matrix's order field; rows with the same number decide together. The next one gets the request when the one before has approved.":
+    "يعتمد المراجعون حسب حقل الترتيب في جدول الاعتمادات، والصفوف ذات الرقم نفسه تعتمد معًا. يصل الطلب للتالي بعد موافقة من قبله.",
+  "Set the order field of the approval matrix: without it, all reviewers decide together.":
+    "حدّد حقل الترتيب في جدول الاعتمادات، وإلا سيعتمد كل المراجعين معًا.",
+  "Reviewers decide one after another, in the order below. The next one gets the request when the one before has approved.":
+    "يعتمد المراجعون واحدًا بعد الآخر بالترتيب أدناه. يصل الطلب للتالي بعد موافقة من قبله.",
+  "Order of the users": "ترتيب المستخدمين",
+  "Move up": "لأعلى",
+  "Move down": "لأسفل",
+  now: "الآن",
   Reviewers: "المراجعون",
   "Specific users": "مستخدمون محددون",
   "A user field on the record": "حقل مستخدم في السجل",

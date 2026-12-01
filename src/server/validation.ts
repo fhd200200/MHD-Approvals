@@ -28,7 +28,7 @@ const condition = z.object({
 const step = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
   title: z.string().trim().min(1).max(100),
-  agreement: z.enum(["all", "any"]),
+  agreement: z.enum(["all", "any", "sequence"]),
   reviewerIds: z.array(key).max(LIMITS.maxReviewersPerStep).default([]),
   reviewerField: path.optional(),
   conditions: z.array(condition).max(10).default([]),

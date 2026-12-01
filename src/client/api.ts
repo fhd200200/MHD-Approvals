@@ -50,10 +50,13 @@ export interface ProcessMatrix {
   orderField?: string;
 }
 
+/** How a step's reviewers decide: everyone, one of them, or everyone in turn. */
+export type Agreement = "all" | "any" | "sequence";
+
 export interface StepRow {
   id: string;
   title: string;
-  agreement: "all" | "any";
+  agreement: Agreement;
   reviewerIds?: Array<string | number>;
   reviewerField?: string;
   conditions?: Array<{ field: string; operator: string; value?: unknown }>;
@@ -144,8 +147,12 @@ export interface RequestDetail {
   steps: Array<{
     id: string;
     title: string;
-    agreement: "all" | "any";
-    reviewers: Array<UserRef & { task: string | null }>;
+    agreement: Agreement;
+    /**
+     * `task`: pending (can act now), waiting (a later turn of a "sequence" step), done,
+     * cancelled, or null. `tier`: the reviewer's turn in a "sequence" step (from 0).
+     */
+    reviewers: Array<UserRef & { task: string | null; tier?: number }>;
   }>;
   items: Array<{ key: string; status: string }>;
   events: RequestEvent[];

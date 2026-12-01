@@ -191,6 +191,103 @@ describe("approval matrix", () => {
     }
   });
 
+  it("in a sequence step, takes the turns from the matrix's order", async () => {
+    const db = w.app.db;
+    const projectD = (
+      await db.getRepository("projects").create({ values: { name: "Mall D" } })
+    ).get("id") as number;
+    const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
+    const row = (user: keyof World["users"], roleName: string, approvalOrder: number | null) => ({
+      projectId: projectD,
+      userId: id(user),
+      roleName,
+      approvalType: "SEQ",
+      approvalOrder,
+      isActive: true,
+    });
+    await db.getRepository("approvalMatrix").createMany({
+      records: [
+        // Rows without an order come last; equal orders share a turn.
+        row("carol", "costEngineer", null),
+        row("fin2", "costEngineer", 3),
+        row("manager", "projectManager", 1),
+        row("fin1", "costManager", 3),
+      ],
+    });
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "LPO in turn",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [
+          {
+            id: "seq",
+            title: "In turn",
+            agreement: "sequence",
+            matrixRoles: ["projectManager", "costManager", "costEngineer"],
+          },
+        ],
+        matrix: { ...matrix, typeValue: "SEQ" },
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-seq", total: 1, projectId: projectD },
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const requestId = (res.data as { id: number }).id;
+
+    type View = {
+      version: number;
+      steps: Array<{ reviewers: Array<{ id: string; tier: number; task: string | null }> }>;
+    };
+    const view = async () => (await call(root, "get", { requestId })).data as View;
+    const turns = (v: View) => v.steps[0]!.reviewers.map((r) => [r.id, r.tier, r.task]);
+    expect(turns(await view())).toEqual([
+      [idOf(w.users.manager), 0, "pending"],
+      [idOf(w.users.fin2), 1, "waiting"],
+      [idOf(w.users.fin1), 1, "waiting"],
+      [idOf(w.users.carol), 2, "waiting"],
+    ]);
+
+    // A later turn sees the request among those involving them, not among those waiting.
+    const fin1 = await w.as("fin1");
+    const ids = async (view: string) =>
+      ((await call(fin1, "list", { view })).data as Array<{ id: number }>).map((r) => r.id);
+    expect(await ids("pending")).not.toContain(requestId);
+    expect(await ids("involved")).toContain(requestId);
+    const early = await call(fin1, "decide", {
+      requestId,
+      version: (await view()).version,
+      decision: "approve",
+    });
+    expect(early.status).toBe(409);
+    expect(early.error?.code).toBe("NOT_YOUR_TURN");
+
+    const manager = await w.as("manager");
+    const first = await call(manager, "decide", {
+      requestId,
+      version: (await view()).version,
+      decision: "approve",
+    });
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    expect(turns(await view())).toEqual([
+      [idOf(w.users.manager), 0, "done"],
+      [idOf(w.users.fin2), 1, "pending"],
+      [idOf(w.users.fin1), 1, "pending"],
+      [idOf(w.users.carol), 2, "waiting"],
+    ]);
+    expect(await ids("pending")).toContain(requestId);
+  });
+
   it("refuses rather than decide on a partial matrix", async () => {
     const managerId = w.users.manager.get("id") as number;
     await w.app.db.getRepository("approvalMatrix").createMany({

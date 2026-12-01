@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Sequential approval within a step: a third agreement, "In order, one after another" (`sequence`). Reviewers decide in turn: fixed users in the order set in the step (with ▲▼ to reorder them), and reviewers from the approval matrix by its order field (Approval Order), where rows with the same number decide together. The next reviewer sees the request in "Waiting for me" and is notified only when their turn comes; until then it is in "Involving me". A rejection ends the step as with "All reviewers must approve"; with line items, each turn decides only the items still pending. The request page shows the turns, who approved and whose turn it is.
+
 ## [1.0.0-beta.5] - 2026-12-01
 
 ### Added

@@ -107,12 +107,17 @@ export function userIdsFrom(value: unknown): UserId[] {
  * Resolves the configured steps against the submitted record and freezes them.
  * No matching step, or a matching step without reviewers, is an error — never an
  * automatic approval — unless that step is set to be skipped when nobody is found.
- * `matrix` holds the reviewers found in the approval matrix for each step id.
+ * `matrix` holds the reviewers found in the approval matrix for each step id, grouped in
+ * turns by the matrix's order (one group when the matrix has no order field).
+ *
+ * A "sequence" step takes its turns in this order: each fixed reviewer on their own (in
+ * the step's order), then the reviewer field (one person: their own turn; several: one
+ * turn together), then the matrix's turns. A reviewer listed twice keeps their first turn.
  */
 export function resolveSteps(
   definitions: StepDefinition[],
   record: unknown,
-  matrix: ReadonlyMap<string, UserId[]> = new Map(),
+  matrix: ReadonlyMap<string, UserId[][]> = new Map(),
 ): FrozenStep[] {
   if (definitions.length > LIMITS.maxSteps) {
     throw new ApprovalError(
@@ -124,11 +129,22 @@ export function resolveSteps(
   for (const definition of definitions) {
     const applies = (definition.conditions ?? []).every((c) => matchesCondition(record, c));
     if (!applies) continue;
-    const ids = new Set<UserId>(userIdsFrom(definition.reviewerIds ?? []));
+    const turns: UserId[][] = userIdsFrom(definition.reviewerIds ?? []).map((id) => [id]);
     if (definition.reviewerField) {
-      for (const id of userIdsFrom(readPath(record, definition.reviewerField))) ids.add(id);
+      turns.push(userIdsFrom(readPath(record, definition.reviewerField)));
     }
-    for (const id of matrix.get(definition.id) ?? []) ids.add(id);
+    turns.push(...(matrix.get(definition.id) ?? []));
+    const ids = new Set<UserId>();
+    const tiers: UserId[][] = [];
+    for (const turn of turns) {
+      const tier: UserId[] = [];
+      for (const id of turn) {
+        if (ids.has(id)) continue;
+        ids.add(id);
+        tier.push(id);
+      }
+      if (tier.length > 0) tiers.push(tier);
+    }
     if (ids.size === 0) {
       if (definition.whenEmpty === "skip") continue;
       throw new ApprovalError(
@@ -151,6 +167,7 @@ export function resolveSteps(
       title: definition.title,
       agreement: definition.agreement,
       reviewerIds: [...ids],
+      ...(definition.agreement === "sequence" ? { tiers } : {}),
     });
   }
   if (steps.length === 0) {

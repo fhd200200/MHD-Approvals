@@ -29,7 +29,8 @@ export function stepOutcome(
   }
   const approvals = [...votes.values()].filter((v) => v === "approve").length;
   const rejections = votes.size - approvals;
-  if (step.agreement === "all") {
+  // "sequence" needs every reviewer too; the turns only decide who may vote when.
+  if (step.agreement === "all" || step.agreement === "sequence") {
     if (rejections > 0) return "rejected";
     return approvals === reviewers.size ? "approved" : "pending";
   }
@@ -67,15 +68,13 @@ function currentStepOf(state: EngineState): FrozenStep {
   return step;
 }
 
-export function isReviewer(state: EngineState, userId: UserId): boolean {
-  if (state.status !== "in_review") return false;
-  return state.steps[state.currentStep]?.reviewerIds.includes(userId) ?? false;
+/** The turns of a step: its tiers for "sequence", otherwise all reviewers at once. */
+export function tiersOf(step: FrozenStep): UserId[][] {
+  return step.agreement === "sequence" && step.tiers?.length ? step.tiers : [step.reviewerIds];
 }
 
-/** Items the user can still decide on at the current step. */
-export function decidableItems(state: EngineState, userId: UserId): string[] {
-  if (!isReviewer(state, userId)) return [];
-  const step = currentStepOf(state);
+/** Items a reviewer of the current step has still to decide, whoever's turn it is. */
+function openItems(state: EngineState, step: FrozenStep, userId: UserId): string[] {
   return state.items
     .filter(
       (item) =>
@@ -89,11 +88,66 @@ export function decidableItems(state: EngineState, userId: UserId): string[] {
     .map((item) => item.id);
 }
 
-/** Reviewers of the current step who still have something to decide. */
+/**
+ * The tier whose turn it is at the current step: the first one with a reviewer who still
+ * has an item to decide. -1 when the request is not in review or nobody has anything left.
+ */
+export function activeTier(state: EngineState): number {
+  if (state.status !== "in_review") return -1;
+  const step = state.steps[state.currentStep];
+  if (!step) return -1;
+  return tiersOf(step).findIndex((tier) =>
+    tier.some((id) => step.reviewerIds.includes(id) && openItems(state, step, id).length > 0),
+  );
+}
+
+/** Whether the user is a reviewer of the current step whose turn it is. */
+export function isReviewer(state: EngineState, userId: UserId): boolean {
+  if (state.status !== "in_review") return false;
+  const step = state.steps[state.currentStep];
+  if (!step?.reviewerIds.includes(userId)) return false;
+  if (step.agreement !== "sequence") return true;
+  const tier = activeTier(state);
+  return tier >= 0 && (tiersOf(step)[tier] ?? []).includes(userId);
+}
+
+/** Items the user can still decide on at the current step. */
+export function decidableItems(state: EngineState, userId: UserId): string[] {
+  if (!isReviewer(state, userId)) return [];
+  return openItems(state, currentStepOf(state), userId);
+}
+
+/** Reviewers of the current step who still have something to decide now. */
 export function pendingReviewers(state: EngineState): UserId[] {
   if (state.status !== "in_review") return [];
   const step = currentStepOf(state);
   return step.reviewerIds.filter((id) => decidableItems(state, id).length > 0);
+}
+
+/** "sequence" only: reviewers of the current step whose turn is still to come. */
+export function waitingReviewers(state: EngineState): UserId[] {
+  if (state.status !== "in_review") return [];
+  const step = currentStepOf(state);
+  if (step.agreement !== "sequence") return [];
+  const tier = activeTier(state);
+  if (tier < 0) return [];
+  return tiersOf(step)
+    .slice(tier + 1)
+    .flat()
+    .filter((id) => step.reviewerIds.includes(id));
+}
+
+/** Throws unless the user is a reviewer of the current step whose turn it is. */
+function requireTurn(state: EngineState, step: FrozenStep, userId: UserId, message: string): void {
+  if (!step.reviewerIds.includes(userId)) {
+    throw new ApprovalError("NOT_A_REVIEWER", message);
+  }
+  if (!isReviewer(state, userId)) {
+    throw new ApprovalError(
+      "NOT_YOUR_TURN",
+      "It is not your turn yet: the reviewers before you have not finished.",
+    );
+  }
 }
 
 function finalStatus(items: readonly EngineItem[]): "approved" | "partially_approved" | "rejected" {
@@ -142,9 +196,7 @@ export interface DecisionInput {
  */
 export function decide(state: EngineState, input: DecisionInput): Transition {
   const step = currentStepOf(state);
-  if (!step.reviewerIds.includes(input.reviewerId)) {
-    throw new ApprovalError("NOT_A_REVIEWER", "You are not a reviewer of the current step.");
-  }
+  requireTurn(state, step, input.reviewerId, "You are not a reviewer of the current step.");
   if (input.itemIds.length === 0) {
     throw new ApprovalError("EMPTY_DECISION", "Select at least one item.");
   }
@@ -210,9 +262,7 @@ export function decide(state: EngineState, input: DecisionInput): Transition {
 /** A current-step reviewer sends the whole request back to the initiator. */
 export function returnRequest(state: EngineState, reviewerId: UserId): Transition {
   const step = currentStepOf(state);
-  if (!step.reviewerIds.includes(reviewerId)) {
-    throw new ApprovalError("NOT_A_REVIEWER", "Only a reviewer of the current step can return it.");
-  }
+  requireTurn(state, step, reviewerId, "Only a reviewer of the current step can return it.");
   const events: EngineEvent[] = [{ type: "returned", stepIndex: state.currentStep, reviewerId }];
   return { state: { ...state, status: "returned" }, events };
 }

@@ -19,6 +19,7 @@ import {
   returnRequest,
   startRequest,
   stepOutcome,
+  tiersOf,
   submissionPolicy,
   userIdsFrom,
   withdrawRequest,
@@ -792,6 +793,9 @@ export class ApprovalService {
           task: (tasks
             .find((t) => t.get("stepIndex") === index && t.get("userId") === id)
             ?.get("status") ?? null) as string | null,
+          ...(step.agreement === "sequence"
+            ? { tier: tiersOf(step).findIndex((tier) => tier.includes(id)) }
+            : {}),
         })),
       })),
       items: state.items.map((item) => ({
@@ -943,8 +947,8 @@ export class ApprovalService {
     sourceName: string,
     record: Data,
     transaction: Transaction,
-  ): Promise<Map<string, string[]>> {
-    const result = new Map<string, string[]>();
+  ): Promise<Map<string, string[][]>> {
+    const result = new Map<string, string[][]>();
     const m = process.matrix;
     const steps = process.steps.filter((s) => s.matrixRoles?.length);
     if (!m || steps.length === 0) return result;
@@ -1028,14 +1032,36 @@ export class ApprovalService {
         .map(String);
     };
     const plainRows = rows.map((r) => r.toJSON() as Data);
+    // Turns by the order field: equal values share a turn, rows without one come last.
+    // (Sorted here too: databases differ on where they put empty values.)
+    const orderOf = (row: Data): number | null => {
+      if (!m.orderField) return 0;
+      const value = row[m.orderField];
+      const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+      return typeof number === "number" && Number.isFinite(number) ? number : null;
+    };
+    const ordered = plainRows
+      .map((row, index) => ({ row, index, order: orderOf(row) }))
+      .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.index - b.index);
     for (const step of steps) {
       const wanted = new Set(step.matrixRoles);
-      const ids: string[] = [];
-      for (const row of plainRows) {
+      const seen = new Set<string>();
+      const tiers: string[][] = [];
+      let tier: string[] = [];
+      let last: number | null | undefined;
+      for (const { row, order } of ordered) {
         if (!rolesOf(row).some((r) => wanted.has(r))) continue;
-        for (const id of userIdsFrom(row[m.userField])) if (!ids.includes(id)) ids.push(id);
+        const ids = userIdsFrom(row[m.userField]).filter((id) => !seen.has(id));
+        if (ids.length === 0) continue;
+        ids.forEach((id) => seen.add(id));
+        if (tiers.length === 0 || order !== last) {
+          tier = [];
+          tiers.push(tier);
+        }
+        tier.push(...ids);
+        last = order;
       }
-      result.set(step.id, ids);
+      result.set(step.id, tiers);
     }
     return result;
   }

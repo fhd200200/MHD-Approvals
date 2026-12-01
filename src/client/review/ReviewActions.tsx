@@ -10,9 +10,12 @@ import {
   commentRequired,
   decisionItemKeys,
   STATUS_COLOR,
+  stepTurns,
   type ReviewAction,
 } from "./logic";
 import { hasTarget, notifyChanged, useRequest } from "./useRecordRequest";
+
+const TURN_COLOR = { done: "green", now: "blue", later: "default" } as const;
 
 const ACTION_TEXT: Record<ReviewAction, string> = {
   approve: "Approve",
@@ -161,10 +164,29 @@ export function ReviewActions({
         {step && (
           <Descriptions.Item label={t("Current step")}>
             {step.title} —{" "}
-            {step.reviewers
-              .map((r) => (r.task === "pending" ? r.name : null))
-              .filter(Boolean)
-              .join("، ") || t("No pending reviewers")}
+            {step.agreement === "sequence" ? (
+              <span data-testid="mhd-step-turns">
+                {stepTurns(step).map((turn, i) => (
+                  // One tag per turn keeps names and numbers in order in either direction.
+                  <Tag
+                    key={i}
+                    color={TURN_COLOR[turn.state]}
+                    data-testid={`mhd-turn-${i + 1}`}
+                    data-state={turn.state}
+                  >
+                    {`${i + 1} · `}
+                    <bdi>{turn.names.join("، ")}</bdi>
+                    {turn.state === "done" ? " ✓" : ""}
+                    {turn.state === "now" ? ` (${t("now")})` : ""}
+                  </Tag>
+                ))}
+              </span>
+            ) : (
+              step.reviewers
+                .map((r) => (r.task === "pending" ? r.name : null))
+                .filter(Boolean)
+                .join("، ") || t("No pending reviewers")
+            )}
           </Descriptions.Item>
         )}
         {detail.initiator && (

@@ -25,6 +25,8 @@ export interface ApprovalEvent {
 /** Request fields given to workflows. The record itself is not copied: workflows query it. */
 export interface RequestInfo {
   id: number;
+  /** The request number, when the process gives numbers. */
+  number: string | null;
   processId: number;
   processTitle: string;
   mode: string;
@@ -43,6 +45,7 @@ export function requestInfo(request: Model): RequestInfo {
   const previous = request.get("previousRequestId");
   return {
     id: Number(request.get("id")),
+    number: (request.get("number") as string | null) ?? null,
     processId: Number(request.get("processId")),
     processTitle: request.get("processTitle") as string,
     mode: request.get("mode") as string,
@@ -91,6 +94,8 @@ export interface NoticePayload extends Data {
   userIds: string[];
   notice: NoticeType;
   requestId: number;
+  /** The request number, when the process gives numbers. */
+  number?: string | null;
   processTitle: string;
   status?: string;
   comment?: string | null;
@@ -143,6 +148,7 @@ export class Effects {
         userIds: recipients,
         notice,
         requestId: info.id,
+        number: info.number,
         processTitle: info.processTitle,
         ...extra,
       };

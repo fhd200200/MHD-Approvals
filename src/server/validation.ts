@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApprovalError, LIMITS } from "./engine";
+import { NUMBER_FORMAT_MAX, numberFormatError } from "../shared/numbering";
 
 const name = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, "Invalid name");
 const path = z
@@ -51,6 +52,15 @@ export const processInput = z
     lockAfterApproval: z.boolean().default(true),
     notificationChannel: z.string().max(100).optional(),
     customPage: z.boolean().default(false),
+    numberFormat: z
+      .string()
+      .trim()
+      .max(NUMBER_FORMAT_MAX)
+      .optional()
+      .superRefine((value, ctx) => {
+        const error = value ? numberFormatError(value) : null;
+        if (error) ctx.addIssue({ code: "custom", message: error });
+      }),
     enabled: z.boolean().default(true),
   })
   .strict()
@@ -121,6 +131,11 @@ export const listInput = z
       .max(6)
       .optional(),
     processId: recordId.optional(),
+    // Matches the request number, the title (where the reader may see it) and the
+    // initiator's name, ignoring case.
+    search: z.string().trim().max(100).optional(),
+    submittedFrom: z.string().datetime({ offset: true }).optional(),
+    submittedTo: z.string().datetime({ offset: true }).optional(),
     page: z.number().int().min(1).max(10_000).default(1),
     pageSize: z.number().int().min(1).max(100).default(20),
   })

@@ -27,6 +27,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "notificationChannel", type: "string" },
       // Request page: the page designed in the UI editor instead of the built-in one.
       { name: "customPage", type: "boolean", allowNull: false, defaultValue: false },
+      // Request numbers, e.g. "LPO-{YYYY}-{seq:5}" (see shared/numbering).
+      { name: "numberFormat", type: "string" },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
     ],
@@ -40,6 +42,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "processId", type: "bigInt", allowNull: false },
       { name: "processRevision", type: "integer", allowNull: false },
       { name: "processTitle", type: "string", allowNull: false },
+      // The request number from the process's format (null without one: shown as "#<id>").
+      { name: "number", type: "string" },
       { name: "mode", type: "string", allowNull: false },
       { name: "sourceCollection", type: "string", allowNull: false },
       { name: "sourceKey", type: "string", allowNull: false },
@@ -91,7 +95,21 @@ export const COLLECTIONS: CollectionOptions[] = [
       { fields: ["initiatorId", "status"] },
       { fields: ["status"] },
       { fields: ["processId"] },
+      { fields: ["number"] },
     ],
+  },
+  {
+    ...base,
+    // The last sequence value per process and period ("", "2026", "2026-12").
+    name: "mhdApprovalCounters",
+    dumpRules: "required",
+    fields: [
+      id,
+      { name: "processId", type: "bigInt", allowNull: false },
+      { name: "period", type: "string", allowNull: false, defaultValue: "" },
+      { name: "value", type: "bigInt", allowNull: false, defaultValue: 0 },
+    ],
+    indexes: [{ fields: ["processId", "period"], unique: true }],
   },
   {
     ...base,

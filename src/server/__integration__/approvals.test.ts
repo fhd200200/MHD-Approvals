@@ -1143,3 +1143,146 @@ describe("submission rules and security", () => {
     expect(res.status).toBe(409);
   });
 });
+
+describe("request numbers and search", () => {
+  let numbered: number;
+  const managerId = () => w.users.manager.get("id") as number;
+  const year = new Date().getFullYear();
+
+  beforeAll(async () => {
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "Numbered",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [{ id: "s1", title: "Manager", agreement: "all", reviewerField: "manager" }],
+        lockAfterApproval: false,
+        numberFormat: "LPO-{YYYY}-{seq:4}",
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    numbered = (saved.data as { id: number }).id;
+  });
+
+  async function submit(code: string) {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, { code, total: 1, managerId: managerId() });
+    const res = await call(alice, "submit", { processId: numbered, sourceKey: order.id });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    const id = (res.data as { id: number }).id;
+    const view = (await call(alice, "get", { requestId: id })).data as {
+      number: string | null;
+      version: number;
+    };
+    return { id, order, ...view };
+  }
+
+  it("rejects invalid number formats", async () => {
+    const root = await w.as("root");
+    const res = await call(root, "saveProcess", {
+      values: {
+        title: "Bad format",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [{ id: "s1", title: "M", agreement: "all", reviewerField: "manager" }],
+        numberFormat: "LPO-{DD}",
+      },
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("numbers requests in sequence, also when submitted at the same time", async () => {
+    const first = await submit("PO-num-1");
+    expect(first.number).toBe(`LPO-${year}-0001`);
+    const many = await Promise.all(["PO-num-2", "PO-num-3", "PO-num-4"].map((c) => submit(c)));
+    expect(many.map((r) => r.number).sort()).toEqual([
+      `LPO-${year}-0002`,
+      `LPO-${year}-0003`,
+      `LPO-${year}-0004`,
+    ]);
+    // Processes without a format give no number.
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-plain",
+      total: 1,
+      managerId: managerId(),
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const plain = await call(alice, "submit", { processId: lineProcessId, sourceKey: order.id });
+    const view = (await call(alice, "get", { requestId: (plain.data as { id: number }).id }))
+      .data as { number: string | null };
+    expect(view.number).toBeNull();
+  });
+
+  it("keeps the number when a returned request is resubmitted", async () => {
+    const first = await submit("PO-num-ret");
+    const manager = await w.as("manager");
+    const returned = await call(manager, "return", {
+      requestId: first.id,
+      version: first.version,
+      comment: "Fix it",
+    });
+    expect(returned.status, JSON.stringify(returned.error)).toBe(200);
+    const alice = await w.as("alice");
+    const again = await call(alice, "submit", { processId: numbered, sourceKey: first.order.id });
+    expect(again.status, JSON.stringify(again.error)).toBe(200);
+    const view = (await call(alice, "get", { requestId: (again.data as { id: number }).id }))
+      .data as { number: string };
+    expect(view.number).toBe(first.number);
+  });
+
+  it("searches by number, title and initiator, and filters by submission date", async () => {
+    const target = await submit("PO-findme");
+    const manager = await w.as("manager");
+    type Rows = Array<{ id: number; number: string | null }>;
+    const search = async (values: Record<string, unknown>) =>
+      (
+        (await call(manager, "list", { view: "pending", pageSize: 100, ...values })).data as Rows
+      ).map((r) => r.id);
+    expect(await search({ search: target.number?.toLowerCase() })).toEqual([target.id]);
+    expect(await search({ search: "findme" })).toEqual([target.id]);
+    expect(await search({ search: `#${target.id}` })).toEqual([target.id]);
+    expect(await search({ search: "alice" })).toContain(target.id);
+    expect(await search({ search: "no such request" })).toEqual([]);
+
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+    expect(await search({ submittedFrom: yesterday, submittedTo: tomorrow })).toContain(target.id);
+    expect(await search({ submittedFrom: tomorrow })).toEqual([]);
+  });
+
+  it("does not match a title the reader may not see", async () => {
+    // "limited" sees only `code` on orders; a process titled by `total` hides its title.
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "Hidden title",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "total",
+        steps: [{ id: "s1", title: "Manager", agreement: "all", reviewerField: "manager" }],
+        lockAfterApproval: false,
+      },
+    });
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-hid",
+      total: 987654,
+      managerId: managerId(),
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: order.id,
+    });
+    const id = (res.data as { id: number }).id;
+    const ids = async (who: "alice" | "limited") =>
+      (
+        (await call(await w.as(who), "list", { view: "all", search: "987654", pageSize: 100 }))
+          .data as Array<{ id: number }>
+      ).map((r) => r.id);
+    expect(await ids("limited")).not.toContain(id);
+  });
+});

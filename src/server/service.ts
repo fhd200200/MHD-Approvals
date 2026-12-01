@@ -42,6 +42,7 @@ import {
   validateProcess,
 } from "./metadata";
 import type { Effects } from "./effects";
+import { formatNumber, numberPeriod } from "../shared/numbering";
 import { fromEngine } from "./effects";
 import { parentMarker } from "./guards";
 import { ApprovalStore } from "./store";
@@ -62,6 +63,7 @@ interface ProcessRow {
   lockAfterApproval: boolean;
   notificationChannel?: string | null;
   customPage: boolean;
+  numberFormat?: string | null;
   enabled: boolean;
   revision: number;
 }
@@ -446,8 +448,10 @@ export class ApprovalService {
       const state = startRequest(steps, itemKeys);
 
       const title = String(data[process.titleField] ?? `#${sourceKey}`).slice(0, 200);
+      const number = await this.requestNumber(process, policy, transaction);
       const request = await this.store.model("mhdApprovalRequests").create(
         {
+          number,
           processId: process.id,
           processRevision: process.revision,
           processTitle: process.title,
@@ -739,6 +743,7 @@ export class ApprovalService {
 
     return {
       id: request.get("id"),
+      number: (request.get("number") as string | null) ?? null,
       processId: Number(request.get("processId")),
       processTitle: request.get("processTitle"),
       // Show the process's designed page (a deleted process falls back to the built-in one).
@@ -909,6 +914,31 @@ export class ApprovalService {
     return field?.type === "belongsTo" && field.target === target;
   }
 
+  /**
+   * The number of a new request: a resubmission keeps the number of the request it
+   * replaces; otherwise the next one from the process's format (none without a format).
+   */
+  private async requestNumber(
+    process: ProcessRow,
+    policy: { kind: string; previousRequestId?: string },
+    transaction: Transaction,
+  ): Promise<string | null> {
+    if (policy.kind === "resubmit" && policy.previousRequestId) {
+      const previous = await this.store.model("mhdApprovalRequests").findOne({
+        where: { id: policy.previousRequestId },
+        attributes: ["number"],
+        transaction,
+      });
+      const kept = previous?.get("number") as string | null | undefined;
+      if (kept) return kept;
+    }
+    const format = process.numberFormat;
+    if (!format) return null;
+    const now = new Date();
+    const seq = await this.store.nextSequence(process.id, numberPeriod(format, now), transaction);
+    return formatNumber(format, seq, now);
+  }
+
   /** The frozen title, or "#<key>" when the reader may not see the field it came from. */
   private displayTitle(actor: Actor, request: Model): string {
     const titleField = request.get("titleField") as string | null;
@@ -956,6 +986,9 @@ export class ApprovalService {
       view: "pending" | "mine" | "involved" | "all";
       status?: RequestStatus[];
       processId?: number;
+      search?: string;
+      submittedFrom?: string;
+      submittedTo?: string;
       page: number;
       pageSize: number;
     },
@@ -972,14 +1005,25 @@ export class ApprovalService {
     }
     if (input.status) filter.push({ status: { $in: input.status } });
     if (input.processId) filter.push({ processId: input.processId });
+    if (input.submittedFrom) filter.push({ createdAt: { $gte: input.submittedFrom } });
+    if (input.submittedTo) filter.push({ createdAt: { $lte: input.submittedTo } });
 
     // Every candidate's source must be visible to the reader (permissions and data
     // scope), and the count and pagination apply after that filter.
-    const candidates = await this.db.getRepository("mhdApprovalRequests").find({
+    const found = await this.db.getRepository("mhdApprovalRequests").find({
       filter: { $and: filter },
-      fields: ["id", "sourceCollection", "sourceKey"],
+      fields: [
+        "id",
+        "sourceCollection",
+        "sourceKey",
+        "number",
+        "title",
+        "titleField",
+        "initiatorId",
+      ],
       sort: ["-id"],
     });
+    const candidates = input.search ? await this.matching(actor, found, input.search) : found;
     const byCollection = new Map<string, Array<{ id: number; key: string }>>();
     const seen = new Set<number>();
     for (const c of candidates) {
@@ -1021,6 +1065,7 @@ export class ApprovalService {
         const current = r.get("currentStep") as number;
         return {
           id: r.get("id"),
+          number: (r.get("number") as string | null) ?? null,
           processId: r.get("processId"),
           processTitle: r.get("processTitle"),
           mode: r.get("mode"),
@@ -1044,6 +1089,30 @@ export class ApprovalService {
       page: input.page,
       pageSize: input.pageSize,
     };
+  }
+
+  /**
+   * Requests matching a search: by number (or `#id`), by title where the reader may
+   * read the title field (so a hidden title cannot be probed), or by initiator name.
+   */
+  private async matching(actor: Actor, rows: Model[], search: string): Promise<Model[]> {
+    const needle = search.toLowerCase();
+    const has = (value: unknown) =>
+      value !== null && value !== undefined && String(value).toLowerCase().includes(needle);
+    const names = await this.store.userNames([
+      ...new Set(rows.map((r) => r.get("initiatorId") as string)),
+    ]);
+    return rows.filter((r) => {
+      const id = String(r.get("id"));
+      if (has(r.get("number")) || needle === id || needle === `#${id}`) return true;
+      if (has(names.get(r.get("initiatorId") as string))) return true;
+      const titleField = r.get("titleField") as string | null;
+      return (
+        has(r.get("title")) &&
+        !!titleField &&
+        canReadField(actor, r.get("sourceCollection") as string, titleField)
+      );
+    });
   }
 
   /** Which processes the actor can use for this record, and its current approval state. */

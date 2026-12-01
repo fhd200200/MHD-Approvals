@@ -17,6 +17,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, ApprovalsApi, Metadata, ProcessRow } from "../api";
 import { NS } from "../locale";
+import { formatNumber, numberFormatError } from "../../shared/numbering";
 import {
   LIST_VALUE,
   NO_VALUE,
@@ -75,6 +76,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
     [process, metadata.notificationChannels],
   );
   const channel = Form.useWatch("notificationChannel", form) as string | undefined;
+  const numberFormat = (Form.useWatch("numberFormat", form) as string | undefined)?.trim();
+  const numberPreview =
+    numberFormat && !numberFormatError(numberFormat)
+      ? formatNumber(numberFormat, 1, new Date())
+      : null;
 
   const collectionName = Form.useWatch("collectionName", form) ?? initialValues.collectionName;
   const mode = Form.useWatch("mode", form) ?? initialValues.mode;
@@ -149,6 +155,9 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         ))}
         <Descriptions.Item label={t("Notification channel")}>
           {v.notificationChannel ?? t("No notifications")}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("Request number format")}>
+          {v.numberFormat?.trim() || "#1, #2…"}
         </Descriptions.Item>
       </Descriptions>
     );
@@ -332,6 +341,37 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
                 value: c.name,
                 label: c.title,
               }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="numberFormat"
+            label={t("Request number format")}
+            rules={[
+              {
+                validator: async (_rule, value?: string) => {
+                  const error = value?.trim() ? numberFormatError(value.trim()) : null;
+                  if (error) throw new Error(t(error));
+                },
+              },
+            ]}
+            extra={
+              <>
+                {t(
+                  "Leave empty to number requests #1, #2… Tokens: {seq} or {seq:5} (the sequence, with 5 digits), {YYYY}, {YY}, {MM}. With a year or month in the format, the sequence restarts each year or month.",
+                )}
+                {numberPreview && (
+                  <div data-testid="mhd-number-preview">
+                    {t("First number:")} <strong>{numberPreview}</strong>
+                  </div>
+                )}
+              </>
+            }
+          >
+            <Input
+              allowClear
+              placeholder="LPO-{YYYY}-{seq:5}"
+              data-testid="mhd-number-format"
+              style={{ maxWidth: 320 }}
             />
           </Form.Item>
           {!channel && (

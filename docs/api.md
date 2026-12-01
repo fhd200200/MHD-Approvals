@@ -90,7 +90,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 ```
 
 - `mode`: `items` (decide per line item through a one-to-many association) or `record` (the whole record).
-- `initiators`: empty lists mean any user who can view the record.
+- `initiators`: empty lists mean any user who can view the record. Not used when the approval matrix lists the initiators (see `participationField` below).
 - Step `agreement`: `all` (every reviewer must approve; one rejection rejects), `any` (one approval passes; all must reject) or `sequence` (every reviewer must approve, in turn; one rejection rejects).
 - `sequence`: the reviewers are grouped in turns, frozen on the request at submission. Each fixed reviewer (`reviewerIds`) is a turn of their own, in the list's order; then the reviewer field (one person: their own turn; several: one turn together); then the approval matrix's rows by `orderField` (the process editor offers number fields, like an "Approval Order" integer; a text or date field set through the API is sorted as the database sorts it, so `"10"` comes before `"2"`; equal values share a turn, rows without a value come last; without `orderField` all rows are one turn). A reviewer listed twice keeps their first turn. A turn starts when every reviewer of the turns before it has decided every item still pending; a rejected item is not passed on. Reviewers of a later turn get a `waiting` task (they see the request in `involved`, not in `pending`, and are not notified); it becomes `pending`, with the "approval needed" notification, when their turn comes. Deciding or returning before one's turn fails with `NOT_YOUR_TURN` (409).
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
@@ -107,11 +107,15 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
     "userField": "user",
     "roleField": "roles",
     "activeField": "isActive",
-    "orderField": "approvalOrder"
+    "orderField": "approvalOrder",
+    "participationField": "participation",
+    "initiatorValue": "initiator"
   }
   ```
 
   A step with `matrixRoles` (role values: NocoBase role names when the role field points to roles, otherwise the field's values) takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key), and hold one of those roles; in `orderField` order. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`).
+
+  Initiators from the matrix (`participationField` and `initiatorValue`, both or neither): the rows that concern the record (same document type, active, matching fields) whose participation field equals `initiatorValue` list who may submit it, by their user field; any of them may. A record without such a row cannot be submitted (`NOT_ELIGIBLE`). The process's fixed `initiators` are then not used, and these rows never review (only rows with another or no participation value do). `eligibility` checks this per record.
 
 - Step `whenEmpty`: `"fail"` (default: the submission is refused with `NO_REVIEWERS`) or `"skip"` (a step that finds nobody, from any reviewer source, is left out; at least one step must remain).
 - `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
@@ -198,6 +202,6 @@ Trigger context (`{{$context.*}}`):
 
 Config (variables allowed): `processId`, `sourceKey`, `initiatorId`, `comment?`.
 
-- The process's initiator rules (`initiators`) apply to `initiatorId`, through the user's id and roles; otherwise the job fails with `NOT_ELIGIBLE`. The initiator's permissions on the record are not checked, because a workflow has no request context in which to evaluate the role's data scope. Locks, the resubmission policy and reviewer resolution apply as usual.
+- The process's initiator rules (`initiators`, or the approval matrix's initiator rows) apply to `initiatorId`, through the user's id and roles; otherwise the job fails with `NOT_ELIGIBLE`. The initiator's permissions on the record are not checked, because a workflow has no request context in which to evaluate the role's data scope. Locks, the resubmission policy and reviewer resolution apply as usual.
 - In a synchronous workflow the node joins the workflow's transaction.
 - Result: `{ id, status, version }`. An approval error (for example `SUBMISSION_ACTIVE` or `RECORD_LOCKED`) fails the job, with `{ code, message }` as the job result.

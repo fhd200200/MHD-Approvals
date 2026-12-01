@@ -48,6 +48,9 @@ export interface ProcessMatrix {
   matches: Array<{ matrixField: string; recordField: string }>;
   activeField?: string;
   orderField?: string;
+  /** Rows whose participation field equals `initiatorValue` list who may submit. */
+  participationField?: string;
+  initiatorValue?: string | number;
 }
 
 /** How a step's reviewers decide: everyone, one of them, or everyone in turn. */

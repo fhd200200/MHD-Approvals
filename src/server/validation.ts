@@ -50,11 +50,18 @@ const matrix = z
       .default([]),
     activeField: name.optional(),
     orderField: name.optional(),
+    /** Rows whose participation field equals `initiatorValue` list who may submit. */
+    participationField: name.optional(),
+    initiatorValue: z.union([z.string().trim().min(1).max(200), z.number()]).optional(),
   })
   .strict()
   .refine((m) => (m.typeField === undefined) === (m.typeValue === undefined), {
     message: "Choose both the document type field and its value.",
     path: ["typeValue"],
+  })
+  .refine((m) => (m.participationField === undefined) === (m.initiatorValue === undefined), {
+    message: "Choose both the participation field and its initiator value.",
+    path: ["initiatorValue"],
   });
 export type ProcessMatrix = z.infer<typeof matrix>;
 

@@ -287,10 +287,15 @@ export class ApprovalService {
 
   // ---------------------------------------------------------------- submission
 
+  /**
+   * The fixed initiator rules. A process that takes its initiators from the approval
+   * matrix passes here; the matrix is checked against the record (`requireMatrixInitiator`).
+   */
   private isInitiator(
     actor: { userId: UserId; roleNames: string[] },
     process: ProcessRow,
   ): boolean {
+    if (usesMatrixInitiators(process)) return true;
     const { userIds = [], roleNames = [] } = process.initiators ?? {};
     if (userIds.length === 0 && roleNames.length === 0) return true;
     return (
@@ -428,6 +433,14 @@ export class ApprovalService {
       });
       if (!record) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
       const data = record.toJSON() as Data;
+      await this.requireMatrixInitiator(
+        process,
+        collection.name,
+        data,
+        who.userId,
+        actor !== null,
+        transaction,
+      );
       const matrix = await this.matrixReviewers(process, collection.name, data, transaction);
       const steps: FrozenStep[] = resolveSteps(process.steps, data, matrix);
 
@@ -937,21 +950,11 @@ export class ApprovalService {
   }
 
   /**
-   * Reviewers from the process's approval matrix, per step id: the users of the
-   * matrix rows of the process's document type, active, matching the record on the
-   * configured fields, and holding one of the step's roles; in the matrix's order.
-   * Read with the system's rights: the initiator need not see the matrix.
+   * The matrix rows that concern a record: of the process's document type, active, and
+   * equal to the record on every matching field. `null` when the record lacks a value
+   * to match (then no row concerns it).
    */
-  private async matrixReviewers(
-    process: ProcessRow,
-    sourceName: string,
-    record: Data,
-    transaction: Transaction,
-  ): Promise<Map<string, string[][]>> {
-    const result = new Map<string, string[][]>();
-    const m = process.matrix;
-    const steps = process.steps.filter((s) => s.matrixRoles?.length);
-    if (!m || steps.length === 0) return result;
+  private matrixScope(m: ProcessMatrix, sourceName: string, record: Data) {
     const table = this.db.getCollection(m.collectionName);
     const source = this.db.getCollection(sourceName);
     if (!table || !source) {
@@ -976,16 +979,92 @@ export class ApprovalService {
       }
       return record[fieldName];
     };
-
     const filter: Data[] = [];
     if (m.typeField) filter.push({ [column(m.typeField)]: m.typeValue });
     if (m.activeField) filter.push({ [m.activeField]: true });
     for (const match of m.matches) {
       const value = recordValue(match.recordField);
-      // A record without the value matches no row (its steps then fail or are skipped).
-      if (value === null || value === undefined || value === "") return result;
+      if (value === null || value === undefined || value === "") return null;
       filter.push({ [column(match.matrixField)]: value });
     }
+    return { table, column, filter };
+  }
+
+  /**
+   * Who may submit a record, from the approval matrix: the users of its rows marked as
+   * initiators (`participationField` = `initiatorValue`). `null` when the process does
+   * not take its initiators from the matrix. Read with the system's rights.
+   */
+  private async matrixInitiators(
+    process: ProcessRow,
+    sourceName: string,
+    record: Data,
+    transaction?: Transaction,
+  ): Promise<string[] | null> {
+    const m = process.matrix;
+    if (!m?.participationField || m.initiatorValue === undefined) return null;
+    const scope = this.matrixScope(m, sourceName, record);
+    if (!scope) return [];
+    const user = scope.table.getField(m.userField);
+    const rows: Model[] = await this.db.getRepository(m.collectionName).find({
+      filter: {
+        $and: [...scope.filter, { [scope.column(m.participationField)]: m.initiatorValue }],
+      },
+      ...(isAssociation(user) ? { appends: [m.userField] } : {}),
+      limit: MATRIX_ROW_LIMIT + 1,
+      ...(transaction ? { transaction } : {}),
+    });
+    if (rows.length > MATRIX_ROW_LIMIT) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        `More than ${MATRIX_ROW_LIMIT} initiator rows of the approval matrix match this record.`,
+      );
+    }
+    return [...new Set(rows.flatMap((r) => userIdsFrom((r.toJSON() as Data)[m.userField])))];
+  }
+
+  /** Throws unless the matrix lists `userId` as an initiator of the record (when it is used). */
+  private async requireMatrixInitiator(
+    process: ProcessRow,
+    sourceName: string,
+    record: Data,
+    userId: UserId,
+    self: boolean,
+    transaction?: Transaction,
+  ): Promise<void> {
+    const initiators = await this.matrixInitiators(process, sourceName, record, transaction);
+    if (initiators === null || initiators.includes(userId)) return;
+    throw new ApprovalError(
+      "NOT_ELIGIBLE",
+      initiators.length === 0
+        ? "The approval matrix has no initiator for this record, so nobody can submit it."
+        : self
+          ? "You are not an initiator of this record in the approval matrix."
+          : "The initiator is not an initiator of this record in the approval matrix.",
+    );
+  }
+
+  /**
+   * Reviewers from the process's approval matrix, per step id: the users of the
+   * matrix rows of the process's document type, active, matching the record on the
+   * configured fields, and holding one of the step's roles; in the matrix's order.
+   * Read with the system's rights: the initiator need not see the matrix.
+   */
+  private async matrixReviewers(
+    process: ProcessRow,
+    sourceName: string,
+    record: Data,
+    transaction: Transaction,
+  ): Promise<Map<string, string[][]>> {
+    const result = new Map<string, string[][]>();
+    const m = process.matrix;
+    const steps = process.steps.filter((s) => s.matrixRoles?.length);
+    if (!m || steps.length === 0) return result;
+    const scope = this.matrixScope(m, sourceName, record);
+    // A record without a matching value matches no row (its steps then fail or are skipped).
+    if (!scope) return result;
+    const { table, column } = scope;
+    const filter = [...scope.filter];
     const role = table.getField(m.roleField);
     const user = table.getField(m.userField);
     // The related role's key: the association's own target key, else the target's key.
@@ -1031,7 +1110,10 @@ export class ApprovalService {
         .filter((v) => v !== null && v !== undefined && v !== "")
         .map(String);
     };
-    const plainRows = rows.map((r) => r.toJSON() as Data);
+    // Rows of initiators (see `matrixInitiators`) never review.
+    const plainRows = rows
+      .map((r) => r.toJSON() as Data)
+      .filter((row) => !isInitiatorRow(m, row, column));
     // Turns by the order field: the database already sorted the rows by it (numbers,
     // text or dates alike); equal values share a turn and rows without one come last
     // (moved here: databases differ on where they put empty values).
@@ -1278,22 +1360,52 @@ export class ApprovalService {
       where: { collectionName: input.collectionName, enabled: true },
       order: [["id", "ASC"]],
     });
+    // The record, read once and only for processes whose initiators depend on it.
+    let record: Data | undefined;
+    const results = [];
+    for (const row of processes) {
+      results.push(
+        await (async () => {
+          const process = plain(row) as unknown as ProcessRow;
+          if (!this.isInitiator(actor, process)) {
+            return {
+              id: process.id,
+              title: process.title,
+              canSubmit: false,
+              reason: "NOT_ELIGIBLE",
+            };
+          }
+          try {
+            if (usesMatrixInitiators(process)) {
+              record ??= await this.recordData(input.collectionName, sourceKey);
+              await this.requireMatrixInitiator(
+                process,
+                input.collectionName,
+                record,
+                actor.userId,
+                true,
+              );
+            }
+            submissionPolicy(history, actor.userId, String(process.id));
+            return { id: process.id, title: process.title, canSubmit: true, reason: null };
+          } catch (error) {
+            if (!(error instanceof ApprovalError)) throw error;
+            return { id: process.id, title: process.title, canSubmit: false, reason: error.code };
+          }
+        })(),
+      );
+    }
     return {
       latest: latest ? { id: Number(latest.id), status: latest.status } : null,
-      processes: processes.map((row) => {
-        const process = plain(row) as unknown as ProcessRow;
-        if (!this.isInitiator(actor, process)) {
-          return { id: process.id, title: process.title, canSubmit: false, reason: "NOT_ELIGIBLE" };
-        }
-        try {
-          submissionPolicy(history, actor.userId, String(process.id));
-          return { id: process.id, title: process.title, canSubmit: true, reason: null };
-        } catch (error) {
-          if (!(error instanceof ApprovalError)) throw error;
-          return { id: process.id, title: process.title, canSubmit: false, reason: error.code };
-        }
-      }),
+      processes: results,
     };
+  }
+
+  /** A record's values as stored, for matching it against the approval matrix. */
+  private async recordData(collectionName: string, sourceKey: string): Promise<Data> {
+    const record = await this.db.getRepository(collectionName).findOne({ filterByTk: sourceKey });
+    if (!record) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
+    return record.toJSON() as Data;
   }
 
   /** Latest approval status per record, for badges. Records the actor cannot view are omitted. */
@@ -1318,4 +1430,20 @@ export class ApprovalService {
     }
     return result;
   }
+}
+
+/** Whether the process takes its initiators from the approval matrix. */
+function usesMatrixInitiators(process: ProcessRow): boolean {
+  return !!process.matrix?.participationField && process.matrix.initiatorValue !== undefined;
+}
+
+/** Whether a matrix row lists an initiator (see `matrixInitiators`), not a reviewer. */
+function isInitiatorRow(
+  m: ProcessMatrix,
+  row: Data,
+  column: (fieldName: string) => string,
+): boolean {
+  if (!m.participationField || m.initiatorValue === undefined) return false;
+  const value = row[column(m.participationField)];
+  return value !== null && value !== undefined && String(value) === String(m.initiatorValue);
 }

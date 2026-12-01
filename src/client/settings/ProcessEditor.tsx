@@ -28,6 +28,7 @@ import {
   fieldChoices,
   toFormValues,
   toProcessInput,
+  usesMatrixInitiators,
   type FormStep,
   type FormValues,
   type Operator,
@@ -55,7 +56,6 @@ const OPERATOR_LABELS: Record<Operator, string> = {
 /** Form fields checked before leaving each section. */
 const SECTION_FIELDS: Array<Array<string | (string | number)[]>> = [
   ["title", "collectionName", "mode", "itemsField", "titleField"],
-  [],
   ["steps"],
   [],
   [],
@@ -107,7 +107,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
       : (roleField?.enum ?? []).map((o) => ({ value: String(o.value), label: o.label }));
   const required = [{ required: true, message: t("Required.") }];
 
-  const sections = [t("Source"), t("Initiators"), t("Steps"), t("Notifications"), t("Review")];
+  const sections = [t("Source"), t("Initiators and steps"), t("Notifications"), t("Review")];
 
   const next = async () => {
     try {
@@ -143,6 +143,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
   const summary = () => {
     const v = form.getFieldsValue(true) as FormValues;
     const userName = (id: string) => metadata.users.find((u) => u.id === id)?.name ?? `#${id}`;
+    const initiatorValueLabel = (values: FormValues) =>
+      matrixFields
+        .find((f) => f.name === values.matrix.participationField)
+        ?.enum?.find((o) => String(o.value) === values.matrix.initiatorValue)?.label ??
+      values.matrix.initiatorValue;
     return (
       <Descriptions column={1} size="small" bordered>
         <Descriptions.Item label={t("Title")}>{v.title}</Descriptions.Item>
@@ -153,9 +158,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           {v.mode === "items" ? `${t("Line items")} (${v.itemsField ?? ""})` : t("Whole record")}
         </Descriptions.Item>
         <Descriptions.Item label={t("Initiators")}>
-          {v.initiatorUserIds.length === 0 && v.initiatorRoles.length === 0
-            ? t("Anyone who can view the record")
-            : [...v.initiatorUserIds.map(userName), ...v.initiatorRoles].join("، ")}
+          {usesMatrixInitiators(v)
+            ? `${t("Approval matrix")}: ${v.matrix.participationField} = ${initiatorValueLabel(v)}`
+            : v.initiatorUserIds.length === 0 && v.initiatorRoles.length === 0
+              ? t("Anyone who can view the record")
+              : [...v.initiatorUserIds.map(userName), ...v.initiatorRoles].join("، ")}
         </Descriptions.Item>
         {v.steps.map((s, i) => (
           <Descriptions.Item key={s.id} label={`${i + 1}. ${s.title}`}>
@@ -290,22 +297,6 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         </div>
 
         <div hidden={section !== 1}>
-          <Typography.Paragraph type="secondary">
-            {t("Leave both empty to let anyone who can view the record submit it.")}
-          </Typography.Paragraph>
-          <Form.Item name="initiatorUserIds" label={t("Users")}>
-            <Select mode="multiple" optionFilterProp="label" options={userOptions} />
-          </Form.Item>
-          <Form.Item name="initiatorRoles" label={t("Roles")}>
-            <Select
-              mode="multiple"
-              optionFilterProp="label"
-              options={metadata.roles.map((r) => ({ value: r.name, label: r.title || r.name }))}
-            />
-          </Form.Item>
-        </div>
-
-        <div hidden={section !== 2}>
           <MatrixCard
             collections={metadata.collections.map((c) => ({
               value: c.name,
@@ -313,6 +304,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
             }))}
             matrixFields={matrixFields}
             recordFields={fields}
+          />
+          <InitiatorsCard
+            matrixFields={matrixFields}
+            userOptions={userOptions}
+            roleOptions={metadata.roles.map((r) => ({ value: r.name, label: r.title || r.name }))}
           />
           <Form.List
             name="steps"
@@ -362,7 +358,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           </Form.List>
         </div>
 
-        <div hidden={section !== 3}>
+        <div hidden={section !== 2}>
           <Form.Item
             name="notificationChannel"
             label={t("Notification channel")}
@@ -450,9 +446,90 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           </Form.Item>
         </div>
 
-        <div hidden={section !== 4}>{section === 4 && summary()}</div>
+        <div hidden={section !== 3}>{section === 3 && summary()}</div>
       </Form>
     </Drawer>
+  );
+}
+
+/**
+ * Who may submit: from the approval matrix (rows whose participation field holds the
+ * initiator value) when the process uses one, otherwise fixed users and roles.
+ */
+function InitiatorsCard({
+  matrixFields,
+  userOptions,
+  roleOptions,
+}: {
+  matrixFields: MetadataField[];
+  userOptions: Array<{ value: string; label: string }>;
+  roleOptions: Array<{ value: string; label: string }>;
+}) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const useMatrix = !!Form.useWatch("useMatrix", form);
+  const participation = Form.useWatch(["matrix", "participationField"], form) as string | undefined;
+  const field = matrixFields.find((f) => f.name === participation);
+  const fromMatrix = useMatrix && !!participation;
+  return (
+    <Card
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={t("Who can submit")}
+      data-testid="mhd-initiators-card"
+    >
+      {useMatrix && (
+        <Space wrap align="start">
+          <Form.Item
+            name={["matrix", "participationField"]}
+            label={t("Participation field")}
+            extra={t("Leave empty to choose users and roles instead.")}
+          >
+            <Select
+              allowClear
+              style={{ width: 220 }}
+              options={matrixFields
+                .filter((f) => !f.target || f.type === "belongsTo")
+                .map((f) => ({ value: f.name, label: `${f.title} (${f.name})` }))}
+              onChange={() => form.setFieldValue(["matrix", "initiatorValue"], undefined)}
+            />
+          </Form.Item>
+          <Form.Item
+            name={["matrix", "initiatorValue"]}
+            label={t("Value for initiators")}
+            rules={participation ? [{ required: true, message: t("Required.") }] : []}
+          >
+            {field?.enum?.length ? (
+              <Select
+                style={{ width: 220 }}
+                options={field.enum.map((o) => ({ value: String(o.value), label: o.label }))}
+              />
+            ) : (
+              <Input style={{ width: 220 }} disabled={!participation} />
+            )}
+          </Form.Item>
+        </Space>
+      )}
+      {fromMatrix ? (
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          {t(
+            "The users of the matching rows with this value can submit the record (several rows: any of them). A record without such a row cannot be submitted. These rows never review.",
+          )}
+        </Typography.Paragraph>
+      ) : (
+        <>
+          <Typography.Paragraph type="secondary">
+            {t("Leave both empty to let anyone who can view the record submit it.")}
+          </Typography.Paragraph>
+          <Form.Item name="initiatorUserIds" label={t("Users")}>
+            <Select mode="multiple" optionFilterProp="label" options={userOptions} />
+          </Form.Item>
+          <Form.Item name="initiatorRoles" label={t("Roles")} style={{ marginBottom: 0 }}>
+            <Select mode="multiple" optionFilterProp="label" options={roleOptions} />
+          </Form.Item>
+        </>
+      )}
+    </Card>
   );
 }
 

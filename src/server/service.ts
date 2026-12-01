@@ -800,7 +800,8 @@ export class ApprovalService {
   /**
    * The audit snapshot, reduced to what the reader may see today: their permitted
    * fields on the source and item collections, and only items within their data scope.
-   * A related record's title is kept only when the reader may read it on its collection.
+   * A related record's title is kept only when the reader may read that field and that
+   * record (data scope) on its collection.
    * `fields` describes the values worth showing (titles, choices), in the collection's order.
    */
   private async readableSnapshot(actor: Actor, request: Model) {
@@ -847,6 +848,12 @@ export class ApprovalService {
           .map((i) => ({ key: i.key, values: pick(itemsCollection, i.values, itemFields) }));
       }
     }
+    await this.dropHiddenRelated(actor, [
+      { collectionName: sourceCollection, values: record },
+      ...(itemsCollection
+        ? items.map((i) => ({ collectionName: itemsCollection, values: i.values }))
+        : []),
+    ]);
     return {
       record,
       items,
@@ -861,6 +868,40 @@ export class ApprovalService {
           : [],
       },
     };
+  }
+
+  /**
+   * Removes related records (`{ key, title }`) outside the reader's data scope on their
+   * collection: reading the title field is not enough to see a given related record.
+   */
+  private async dropHiddenRelated(
+    actor: Actor,
+    entries: Array<{ collectionName: string; values: Data }>,
+  ) {
+    const found: Array<{ values: Data; name: string; target: string; key: string }> = [];
+    for (const { collectionName, values } of entries) {
+      const collection = this.db.getCollection(collectionName);
+      for (const [name, value] of Object.entries(values)) {
+        const field = collection?.getField(name);
+        if (!isAssociation(field) || value === null || typeof value !== "object") continue;
+        const key = (value as Data).key;
+        const target = field?.target as string;
+        if (key === null || key === undefined || !this.db.getCollection(target)) {
+          delete values[name];
+          continue;
+        }
+        found.push({ values, name, target, key: String(key) });
+      }
+    }
+    const byTarget = new Map<string, string[]>();
+    for (const f of found) byTarget.set(f.target, [...(byTarget.get(f.target) ?? []), f.key]);
+    const visible = new Map<string, Set<string>>();
+    for (const [target, keys] of byTarget) {
+      visible.set(target, await visibleKeys(actor, this.db, target, keys));
+    }
+    for (const f of found) {
+      if (!visible.get(f.target)?.has(f.key)) delete f.values[f.name];
+    }
   }
 
   private linksTo(collectionName: string, fieldName: string, target: string): boolean {

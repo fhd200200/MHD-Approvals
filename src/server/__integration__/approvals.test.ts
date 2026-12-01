@@ -814,6 +814,45 @@ describe("submission rules and security", () => {
     expect(fields.items.map((f) => f.name)).toEqual(["name", "qty"]);
   });
 
+  it("keeps a related record's title only within the reader's data scope", async () => {
+    const scoped = await w.as("scoped");
+    const own = (
+      await scoped.resource("orders").create({
+        values: {
+          code: "PO-related",
+          total: 1,
+          managerId: w.users.manager.get("id") as number,
+        },
+      })
+    ).body.data as { id: number };
+    const root = await w.as("root");
+    const process = await call(root, "saveProcess", {
+      values: {
+        title: "Related titles",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [{ id: "s1", title: "Root", agreement: "all", reviewerIds: ["1"] }],
+      },
+    });
+    const sub = await call(root, "submit", {
+      processId: (process.data as { id: number }).id,
+      sourceKey: own.id,
+    });
+    expect(sub.status, JSON.stringify(sub.error)).toBe(200);
+    const requestId = (sub.data as { id: number }).id;
+    type Snap = { snapshot: { record: Record<string, unknown> } };
+
+    const full = (await call(root, "get", { requestId })).data as Snap;
+    expect(full.snapshot.record.manager).toMatchObject({ title: "manager" });
+    // The scoped auditor may view only the users they created: not the manager.
+    const view = await call(scoped, "get", { requestId });
+    expect(view.status, JSON.stringify(view.error)).toBe(200);
+    const record = (view.data as Snap).snapshot.record;
+    expect(record).toHaveProperty("code", "PO-related");
+    expect(record).not.toHaveProperty("manager");
+  });
+
   it("prevents double submission, including concurrent ones", async () => {
     const alice = await w.as("alice");
     const order = await createOrder(alice, {

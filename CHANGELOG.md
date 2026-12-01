@@ -12,7 +12,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Fixed
 
 - The built-in request page showed field names (`subcontractor_code`) instead of titles, system fields (`id`, `createdAt`, `createdById`, sort fields…), only the first six item fields (so `createdAt` instead of phone or e-mail), and raw values (`["Other"]`). It now shows the collection's field titles and only business fields, every item field, choice labels, yes/no, formatted dates and numbers, and the titles of related records.
-- The audit snapshot keeps the title of related records (belongs to / has one) as `{ key, title }`, shown only to readers who may read that title.
+- The audit snapshot keeps the title of related records (belongs to / has one) as `{ key, title }`, shown only to readers who may read that title and that related record (data scope).
 
 ## [1.0.0-beta.2] - 2026-12-01
 

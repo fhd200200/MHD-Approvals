@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.3] - 2026-12-01
+
 ### Added
 
 - Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, with Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.

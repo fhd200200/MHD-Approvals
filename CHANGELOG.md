@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- "Item status" table column for a record's line items (in its popup or on the request page): each item's status in the request (Pending, Approved, Rejected; Returned or Withdrawn while undecided), from one request per table, refreshed after approval actions. The default request page includes it.
+
+### Added
+
 - Default layout for a designed request page: in the UI editor, a page without blocks offers **Create the default page**, which adds the approval actions, the record's details ("Current record", with its business fields), its line items (process mode `items`: the items' fields, with Approve / Reject selected) and the timeline. The admin then changes it as usual; once saved, everyone who can open the request sees it.
 - `get` returns `itemsField` (the process's line items association, mode `items`) and `snapshot.fields` (the snapshot's business fields with their titles, kind and choices).
 

@@ -128,7 +128,7 @@ const titleStep = (title: string | undefined) =>
 /**
  * Fills an empty request page with a starting layout the admin can then change in the
  * UI editor: the approval actions, the record's details ("Current record"), its line
- * items (with Approve / Reject selected) and the timeline.
+ * items (with their status and Approve / Reject selected) and the timeline.
  */
 export async function createDefaultPage(target: DefaultPageTarget): Promise<void> {
   const { grid, dataSourceKey, collectionName, itemsField } = target;
@@ -188,6 +188,7 @@ export async function createDefaultPage(target: DefaultPageTarget): Promise<void
         )) {
           await child(table, "columns", options);
         }
+        await child(table, "columns", { use: "ItemStatusColumnModel" });
         await child(table, "actions", { use: "ApproveSelectedActionModel" });
         await child(table, "actions", { use: "RejectSelectedActionModel" });
       },

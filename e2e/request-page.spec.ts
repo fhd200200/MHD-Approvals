@@ -1,5 +1,5 @@
 import { expect, test, type Browser } from "@playwright/test";
-import { ADMIN, call, docShot, login, PASSWORD, signIn, toggleEditor } from "./helpers";
+import { ADMIN, call, docShot, login, PASSWORD, selectRow, signIn, toggleEditor } from "./helpers";
 
 /**
  * The request page of a line-item process: the built-in page (field titles, choice
@@ -175,15 +175,24 @@ test("a reviewer without UI-editor rights sees the designed page and decides fro
   await expect(designed.getByText("Subcontractor code", { exact: true })).toBeVisible();
   await expect(designed.getByText("SUB-7")).toBeVisible();
   await expect(designed.getByText("Civil works")).toBeVisible();
-  // Line items with their own columns, and the bulk actions.
+  // Line items with their own columns and their status, and the bulk actions.
   const table = designed.locator(".ant-table").first();
   await expect(table.getByText("Contact name")).toBeVisible();
   await expect(table.getByText("omar@example.com")).toBeVisible();
+  await expect(table.getByText("Item status")).toBeVisible();
+  await expect(table.getByTestId("mhd-item-status-tag")).toHaveText(["Pending", "Pending"]);
   await expect(designed.getByRole("button", { name: "Approve selected" })).toBeVisible();
   // The approval blocks.
   await expect(designed.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
   await expect(designed.getByText("Submitted", { exact: true }).first()).toBeVisible();
   await docShot(page, "request-page-designed-default");
+
+  // Reject one item from the table: its status changes, the other stays pending.
+  await selectRow(table.locator(".ant-table-tbody tr", { hasText: "Omar" }));
+  await designed.getByRole("button", { name: "Reject selected" }).click();
+  await page.getByTestId("mhd-bulk-comment").fill("No licence copy");
+  await page.getByTestId("mhd-bulk-confirm").click();
+  await expect(table.getByTestId("mhd-item-status-tag")).toHaveText(["Pending", "Rejected"]);
 
   await designed.getByRole("button", { name: "Approve", exact: true }).click();
   const dialog = page.locator(".ant-modal:visible").last();
@@ -191,6 +200,8 @@ test("a reviewer without UI-editor rights sees the designed page and decides fro
     .getByRole("button", { name: /Approve/ })
     .last()
     .click();
-  await expect(designed.getByText("Approved", { exact: true }).first()).toBeVisible();
+  await expect(designed.getByText("Partially approved", { exact: true }).first()).toBeVisible();
+  // The remaining item is approved; the rejected one stays rejected.
+  await expect(table.getByTestId("mhd-item-status-tag")).toHaveText(["Approved", "Rejected"]);
   await close();
 });

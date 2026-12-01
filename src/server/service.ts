@@ -887,7 +887,7 @@ export class ApprovalService {
         const key = (value as Data).key;
         const target = field?.target as string;
         if (key === null || key === undefined || !this.db.getCollection(target)) {
-          delete values[name];
+          Reflect.deleteProperty(values, name);
           continue;
         }
         found.push({ values, name, target, key: String(key) });
@@ -900,7 +900,7 @@ export class ApprovalService {
       visible.set(target, await visibleKeys(actor, this.db, target, keys));
     }
     for (const f of found) {
-      if (!visible.get(f.target)?.has(f.key)) delete f.values[f.name];
+      if (!visible.get(f.target)?.has(f.key)) Reflect.deleteProperty(f.values, f.name);
     }
   }
 

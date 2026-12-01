@@ -10,6 +10,13 @@ import { ApprovalsApi, type RequestClient } from "./api";
 import { Direction } from "./Direction";
 import { NS } from "./locale";
 import { RequestsList } from "./requests/RequestsList";
+import {
+  DEFAULT_LIST_SETTINGS,
+  LIST_COLUMNS,
+  LIST_VIEWS,
+  normalizeSettings,
+  type ListSettings,
+} from "./requests/listSettings";
 import { BulkDecision } from "./review/BulkDecision";
 import { RequestTimeline } from "./review/RequestTimeline";
 import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
@@ -68,14 +75,105 @@ ApprovalTimelineBlockModel.define({ label: tExpr("Approval timeline", { ns: NS }
 export class ApprovalRequestsBlockModel extends BlockModel {
   override renderComponent() {
     const api = new ApprovalsApi(this.context.api as RequestClient);
+    const settings = normalizeSettings(this.props.listSettings as Partial<ListSettings>);
     return (
       <Direction>
-        <RequestsList api={api} />
+        <RequestsList
+          // Remount when the tabs change, so the first configured tab opens.
+          key={settings.views.join(",")}
+          api={api}
+          settings={settings}
+        />
       </Direction>
     );
   }
 }
 ApprovalRequestsBlockModel.define({ label: tExpr("Approval requests", { ns: NS }) });
+
+const ordered = (
+  title: string,
+  description: string,
+  options: Array<{ key: string; label: string }>,
+) => ({
+  type: "array",
+  title: tExpr(title, { ns: NS }),
+  description: tExpr(description, { ns: NS }),
+  "x-decorator": "FormItem",
+  "x-component": "Select",
+  "x-component-props": { mode: "multiple" },
+  enum: options.map((o) => ({ value: o.key, label: tExpr(o.label, { ns: NS }) })),
+});
+
+/** Settings of the list (UI editor): tabs and columns (shown, in order), page size, search, bulk. */
+ApprovalRequestsBlockModel.registerFlow({
+  key: "mhdRequestsSettings",
+  title: tExpr("Approval requests", { ns: NS }),
+  steps: {
+    views: {
+      title: tExpr("Tabs", { ns: NS }),
+      uiSchema: {
+        views: ordered("Tabs", "The tabs to show, in this order. The first one opens.", LIST_VIEWS),
+      },
+      defaultParams: { views: DEFAULT_LIST_SETTINGS.views },
+      handler(ctx, params) {
+        ctx.model.setProps("listSettings", {
+          ...(ctx.model.props.listSettings as object),
+          views: params.views,
+        });
+      },
+    },
+    columns: {
+      title: tExpr("Columns", { ns: NS }),
+      uiSchema: {
+        columns: ordered("Columns", "The columns to show, in this order.", LIST_COLUMNS),
+      },
+      defaultParams: { columns: DEFAULT_LIST_SETTINGS.columns },
+      handler(ctx, params) {
+        ctx.model.setProps("listSettings", {
+          ...(ctx.model.props.listSettings as object),
+          columns: params.columns,
+        });
+      },
+    },
+    pageSize: {
+      title: tExpr("Page size", { ns: NS }),
+      uiMode: {
+        type: "select",
+        key: "pageSize",
+        props: { options: [10, 20, 50, 100].map((n) => ({ label: String(n), value: n })) },
+      },
+      defaultParams: { pageSize: DEFAULT_LIST_SETTINGS.pageSize },
+      handler(ctx, params) {
+        ctx.model.setProps("listSettings", {
+          ...(ctx.model.props.listSettings as object),
+          pageSize: params.pageSize,
+        });
+      },
+    },
+    search: {
+      title: tExpr("Search and filters", { ns: NS }),
+      uiMode: { type: "switch", key: "search" },
+      defaultParams: { search: DEFAULT_LIST_SETTINGS.search },
+      handler(ctx, params) {
+        ctx.model.setProps("listSettings", {
+          ...(ctx.model.props.listSettings as object),
+          search: params.search,
+        });
+      },
+    },
+    bulk: {
+      title: tExpr("Approve or reject several at once", { ns: NS }),
+      uiMode: { type: "switch", key: "bulk" },
+      defaultParams: { bulk: DEFAULT_LIST_SETTINGS.bulk },
+      handler(ctx, params) {
+        ctx.model.setProps("listSettings", {
+          ...(ctx.model.props.listSettings as object),
+          bulk: params.bulk,
+        });
+      },
+    },
+  },
+});
 
 /** Record action: opens a dialog to submit the record with one of the eligible processes. */
 export class SubmitForApprovalActionModel extends ActionModel {

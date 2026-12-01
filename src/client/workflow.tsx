@@ -212,6 +212,7 @@ function triggerVariables(t: (s: string) => string) {
       label: t("Request"),
       children: [
         leaf("id", "Request ID"),
+        leaf("number", "Request number"),
         leaf("title", "Title"),
         leaf("status", "Status"),
         leaf("processId", "Process ID"),

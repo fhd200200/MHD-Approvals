@@ -6,6 +6,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Request numbers per process (`numberFormat`, e.g. `LPO-{YYYY}-{seq:5}` → `LPO-2026-00001`): consecutive per process, restarting each year or month when the format shows it, kept on resubmission, with a live preview in the process editor. Shown in the list, the request page, the approval actions block, notifications and the workflow trigger (`request.number`); requests without a number show `#<id>`.
+- "Approval requests" block: search by request number, title or submitted by, and filters by status and submission date (`list` takes `search`, `submittedFrom`, `submittedTo`).
+- "Approval requests" block settings in the UI editor: the tabs shown and their order (the first one opens), the columns shown and their order (including "Request no." and "Completed at"), page size, search on or off, and "Approve or reject several at once": on "Waiting for me", select requests and approve or reject everything you may decide on them, with a comment (required to reject) and a summary of what was done, skipped or failed.
 - "Item status" table column for a record's line items (in its popup or on the request page): each item's status in the request (Pending, Approved, Rejected; Returned or Withdrawn while undecided), from one request per table, refreshed after approval actions. The default request page includes it.
 - The request number (`#12`): in the "Approval requests" list, the request page's title, and the request details of the "Approval actions" block.
 - The process editor picks the first in-app notification channel for a new process, and warns when no channel is chosen (no one is notified then), saying how to create one when there is none.

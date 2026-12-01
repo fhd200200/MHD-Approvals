@@ -42,6 +42,7 @@ export interface FormValues {
   initiatorRoles: string[];
   steps: FormStep[];
   notificationChannel?: string;
+  numberFormat?: string;
   lockAfterApproval: boolean;
   customPage: boolean;
   enabled: boolean;
@@ -142,6 +143,7 @@ export function toFormValues(row: ProcessRow): FormValues {
       conditions: (s.conditions ?? []).map(conditionToForm),
     })),
     notificationChannel: row.notificationChannel ?? undefined,
+    numberFormat: row.numberFormat ?? undefined,
     lockAfterApproval: row.lockAfterApproval,
     customPage: row.customPage ?? false,
     enabled: row.enabled,
@@ -214,6 +216,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     })),
     lockAfterApproval: values.lockAfterApproval,
     ...(values.notificationChannel ? { notificationChannel: values.notificationChannel } : {}),
+    ...(values.numberFormat?.trim() ? { numberFormat: values.numberFormat.trim() } : {}),
     customPage: values.customPage,
     enabled: values.enabled,
   };

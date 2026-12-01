@@ -20,8 +20,9 @@ export function noticeMessage(
   payload: NoticePayload,
   lang: Lang,
 ): { title: string; content: string } {
-  const ref =
-    lang === "ar"
+  const ref = payload.number
+    ? `${payload.processTitle} ${payload.number}`
+    : lang === "ar"
       ? `${payload.processTitle} رقم ${payload.requestId}`
       : `${payload.processTitle} #${payload.requestId}`;
   const comment = payload.comment ? String(payload.comment) : "";

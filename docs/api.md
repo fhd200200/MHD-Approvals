@@ -22,16 +22,16 @@ Every action requires a signed-in user. Input is validated strictly: unknown key
 
 ## Participant actions
 
-| Action        | Values                                                                                    | Result                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `submit`      | `processId`, `sourceKey`, `comment?`                                                      | `{ id, status, version }`                                                    |
-| `decide`      | `requestId`, `version`, `decision` (`approve`/`reject`), `itemKeys?`, `comment?`          | `{ id, status, version }`                                                    |
-| `return`      | `requestId`, `version`, `comment`                                                         | `{ id, status, version }`                                                    |
-| `withdraw`    | `requestId`, `version`, `comment?`                                                        | `{ id, status, version }`                                                    |
-| `get`         | `requestId`                                                                               | Full request: steps, items, decisions, events, snapshot, `permissions`       |
-| `list`        | `view` (`pending`/`mine`/`involved`/`all`), `status?[]`, `processId?`, `page`, `pageSize` | NocoBase list: `data` rows and `meta.count`                                  |
-| `eligibility` | `collectionName`, `sourceKey`                                                             | Latest request and, per enabled process, `canSubmit` and `reason`            |
-| `statuses`    | `collectionName`, `sourceKeys[]` (≤ 200)                                                  | `{ [sourceKey]: { requestId, status } }`, only for records the user can view |
+| Action        | Values                                                                                                                                 | Result                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `submit`      | `processId`, `sourceKey`, `comment?`                                                                                                   | `{ id, status, version }`                                                    |
+| `decide`      | `requestId`, `version`, `decision` (`approve`/`reject`), `itemKeys?`, `comment?`                                                       | `{ id, status, version }`                                                    |
+| `return`      | `requestId`, `version`, `comment`                                                                                                      | `{ id, status, version }`                                                    |
+| `withdraw`    | `requestId`, `version`, `comment?`                                                                                                     | `{ id, status, version }`                                                    |
+| `get`         | `requestId`                                                                                                                            | Full request: steps, items, decisions, events, snapshot, `permissions`       |
+| `list`        | `view` (`pending`/`mine`/`involved`/`all`), `status?[]`, `processId?`, `search?`, `submittedFrom?`, `submittedTo?`, `page`, `pageSize` | NocoBase list: `data` rows and `meta.count`                                  |
+| `eligibility` | `collectionName`, `sourceKey`                                                                                                          | Latest request and, per enabled process, `canSubmit` and `reason`            |
+| `statuses`    | `collectionName`, `sourceKeys[]` (≤ 200)                                                                                               | `{ [sourceKey]: { requestId, status } }`, only for records the user can view |
 
 Rules:
 
@@ -42,6 +42,8 @@ Rules:
 - `get` returns `snapshot: { record, items: [{ key, values }], fields: { record, items } }` — the values captured at submission, limited to the fields and items the reader may view now. A related record (belongs to / has one, when its collection has a title field) is captured as `{ key, title }` and kept only when the reader may read that title field and that related record (its collection's data scope). `fields` lists the values worth showing, in the collection's order: `{ name, title, interface, type, enum? }` for business fields only (no primary key, foreign keys, timestamps, created/updated by or sort fields; the items' link back to the record is left out). `title` is the field's configured title, which may be an i18n template such as `{{t("Name")}}`.
 - `get` returns `itemsField`, the process's line items association (mode `items`; otherwise `null`).
 - `list` returns only requests whose source record the reader can view now; `meta.count` counts only those.
+- `list` `search` matches, ignoring case, the request number (or `#<id>`), the initiator's name, and the title only on requests whose title field the reader may read (a hidden title cannot be probed). `submittedFrom` / `submittedTo` are ISO date-times bounding the submission time.
+- `get` and `list` return `number`: the request number from the process's `numberFormat`, or `null` (clients show `#<id>`).
 - `title` is `#<sourceKey>` when the reader may not view the process's title field.
 - A user who is not a participant (and has no `listAll`) gets `NOT_FOUND` (404), so the request's existence is not revealed.
 
@@ -91,6 +93,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step `agreement`: `all` (every reviewer must approve; one rejection rejects) or `any` (one approval passes; all must reject).
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
 - Steps and reviewers are frozen on each request at submission.
+- `numberFormat`: request numbers, e.g. `"LPO-{YYYY}-{seq:5}"` → `LPO-2026-00001`. Tokens: `{seq}` or `{seq:N}` (required, once; zero-padded to N digits), `{YYYY}`, `{YY}`, `{MM}`. The sequence is per process and restarts when the period the format shows changes (yearly with a year token, monthly with a month token). It is taken under a row lock in the submission's transaction, so numbers are consecutive and a failed submission does not use one. A resubmitted request keeps the number of the request it replaces. Without a format, requests have no number. Notifications and the workflow trigger (`request.number`) use it.
 - `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
 
 `notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).

@@ -30,6 +30,7 @@ export interface ProcessRow {
   lockAfterApproval: boolean;
   notificationChannel?: string | null;
   customPage: boolean;
+  numberFormat?: string | null;
   enabled: boolean;
   revision: number;
 }
@@ -45,8 +46,9 @@ export interface StepRow {
 
 export type ProcessInput = Omit<
   ProcessRow,
-  "id" | "revision" | "description" | "itemsField" | "notificationChannel"
+  "id" | "revision" | "description" | "itemsField" | "notificationChannel" | "numberFormat"
 > & {
+  numberFormat?: string;
   description?: string;
   itemsField?: string;
   notificationChannel?: string;
@@ -104,6 +106,8 @@ export interface RequestEvent {
 /** `get`: a request as the reader may see it. */
 export interface RequestDetail {
   id: number;
+  /** The request number from the process's format, or null (shown as "#<id>"). */
+  number?: string | null;
   processId: number;
   processTitle: string;
   /** The process shows the request page designed in the UI editor. */
@@ -147,8 +151,24 @@ export interface RequestDetail {
 
 export type ListView = "pending" | "mine" | "involved" | "all";
 
+/** `list`: a view of the reader's requests, searched and filtered. */
+export interface ListQuery {
+  view: ListView;
+  page: number;
+  pageSize: number;
+  status?: RequestStatus[];
+  processId?: number;
+  /** Request number, title or initiator name. */
+  search?: string;
+  /** ISO date-times bounding the submission time. */
+  submittedFrom?: string;
+  submittedTo?: string;
+}
+
 export interface RequestRow {
   id: number;
+  /** The request number from the process's format, or null (shown as "#<id>"). */
+  number: string | null;
   processTitle: string;
   mode: "record" | "items";
   sourceCollection: string;
@@ -230,12 +250,16 @@ export class ApprovalsApi {
       "statuses",
       { collectionName, sourceKeys },
     );
-  list = (view: ListView, page: number, pageSize: number, status?: RequestStatus[]) =>
+  list = (query: ListQuery) =>
     this.callList<RequestRow>("list", {
-      view,
-      page,
-      pageSize,
-      ...(status?.length ? { status } : {}),
+      view: query.view,
+      page: query.page,
+      pageSize: query.pageSize,
+      ...(query.status?.length ? { status: query.status } : {}),
+      ...(query.processId ? { processId: query.processId } : {}),
+      ...(query.search?.trim() ? { search: query.search.trim() } : {}),
+      ...(query.submittedFrom ? { submittedFrom: query.submittedFrom } : {}),
+      ...(query.submittedTo ? { submittedTo: query.submittedTo } : {}),
     });
   get = (requestId: number) => this.call<RequestDetail>("get", { requestId });
   decide = (

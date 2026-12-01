@@ -144,6 +144,37 @@ export const AR: Record<string, string> = {
   "Approval status": "حالة الاعتماد",
   "Item status": "حالة البند",
   "Request no.": "رقم الطلب",
+  "Request number": "رقم الطلب",
+  "Request number format": "صيغة رقم الطلب",
+  "Leave empty to number requests #1, #2… Tokens: {seq} or {seq:5} (the sequence, with 5 digits), {YYYY}, {YY}, {MM}. With a year or month in the format, the sequence restarts each year or month.":
+    "اتركها فارغة لترقيم الطلبات ‎#1، ‎#2… الرموز: {seq} أو {seq:5} (التسلسل بخمسة أرقام)، و{YYYY} و{YY} و{MM}. إذا احتوت الصيغة على السنة أو الشهر يبدأ التسلسل من جديد كل سنة أو كل شهر.",
+  "First number:": "أول رقم:",
+  "Use {seq} (or {seq:5} for 5 digits) exactly once.":
+    "استخدم {seq} (أو {seq:5} لخمسة أرقام) مرة واحدة فقط.",
+  "The number of digits must be between 1 and 12.": "عدد الأرقام يجب أن يكون بين 1 و12.",
+  "Unknown token: use {seq}, {YYYY}, {YY} or {MM}.":
+    "رمز غير معروف: استخدم {seq} أو {YYYY} أو {YY} أو {MM}.",
+  "Use letters, digits, spaces and - _ / . # around the tokens.":
+    "استخدم حروفًا وأرقامًا ومسافات و- _ / . # حول الرموز.",
+  "Use 1 to 60 characters.": "استخدم من 1 إلى 60 حرفًا.",
+  "Completed at": "تاريخ الانتهاء",
+  Tabs: "التبويبات",
+  Columns: "الأعمدة",
+  "Page size": "عدد الصفوف في الصفحة",
+  "Search and filters": "البحث والفلاتر",
+  "Approve or reject several at once": "اعتماد أو رفض عدة طلبات مرة واحدة",
+  "The tabs to show, in this order. The first one opens.":
+    "التبويبات التي تظهر بهذا الترتيب. يُفتح أولها تلقائيًا.",
+  "The columns to show, in this order.": "الأعمدة التي تظهر بهذا الترتيب.",
+  "Request no., title or submitted by": "رقم الطلب أو العنوان أو مقدّم الطلب",
+  "Submitted from": "مُرسل من",
+  "Submitted to": "مُرسل حتى",
+  "{{count}} selected": "تم تحديد {{count}}",
+  "{{done}} done, {{skipped}} skipped, {{failed}} failed.":
+    "تم {{done}}، وتم تخطي {{skipped}}، وفشل {{failed}}.",
+  "Everything you may decide on {{count}} requests will be decided.":
+    "سيُتخذ القرار على كل ما يمكنك البتّ فيه في {{count}} طلبات.",
+  "Reason (required)": "السبب (مطلوب)",
   "Without a notification channel, no one is notified.": "بدون قناة إشعارات لن يصل إشعار لأحد.",
   'Create a channel in Settings > Notification manager (type "In-app message"), then choose it here.':
     'أنشئ قناة من الإعدادات > إدارة الإشعارات (من نوع "In-app message")، ثم اخترها هنا.',

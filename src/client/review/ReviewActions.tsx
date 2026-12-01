@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, ApprovalsApi } from "../api";
 import { NS } from "../locale";
+import { requestLabel } from "../../shared/numbering";
 import { STATUS_TEXT } from "../submit/options";
 import {
   availableActions,
@@ -149,7 +150,7 @@ export function ReviewActions({
     <div data-testid="mhd-review-actions">
       <Descriptions size="small" column={1}>
         <Descriptions.Item label={t("Request no.")}>
-          <span data-testid="mhd-request-number">#{detail.id}</span>
+          <span data-testid="mhd-request-number">{requestLabel(detail)}</span>
         </Descriptions.Item>
         <Descriptions.Item label={t("Approval process")}>{detail.processTitle}</Descriptions.Item>
         <Descriptions.Item label={t("Status")}>

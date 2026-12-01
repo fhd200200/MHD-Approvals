@@ -29,6 +29,28 @@ export class ApprovalStore {
     return this.db.getModel(name);
   }
 
+  /**
+   * The next sequence value of a process in a period. The counter row stays locked
+   * until the transaction ends, so concurrent submissions get consecutive values, and
+   * a submission that rolls back gives its value back.
+   */
+  async nextSequence(processId: number, period: string, transaction: Transaction): Promise<number> {
+    const Counters = this.model("mhdApprovalCounters");
+    await Counters.findOrCreate({
+      where: { processId, period },
+      defaults: { value: 0 },
+      transaction,
+    });
+    const row = await Counters.findOne({
+      where: { processId, period },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const value = Number(row?.get("value") ?? 0) + 1;
+    await row?.update({ value }, { transaction });
+    return value;
+  }
+
   /** Loads a request row and takes a row lock that serialises all writers of this request. */
   async lockRequest(id: number, transaction: Transaction): Promise<Model> {
     const row = await this.model("mhdApprovalRequests").findOne({

@@ -130,8 +130,13 @@ export class Effects {
     const channel = info.notificationChannel;
     if (!channel) return [];
     const others = (ids: string[]) => [...new Set(ids)].filter((id) => id !== input.actorId);
-    const notice = (notice: NoticeType, userIds: string[], extra: Partial<NoticePayload> = {}) => {
-      const recipients = others(userIds);
+    const notice = (
+      notice: NoticeType,
+      userIds: string[],
+      extra: Partial<NoticePayload> = {},
+      options: { includeActor?: boolean } = {},
+    ) => {
+      const recipients = options.includeActor ? [...new Set(userIds)] : others(userIds);
       if (recipients.length === 0) return [];
       const payload: NoticePayload = {
         channel,
@@ -145,7 +150,9 @@ export class Effects {
     };
 
     const entries: OutboxEntry[] = [];
-    entries.push(...notice("task_assigned", input.changes.assigned));
+    // A new task is always announced, also to a reviewer who caused it (an initiator who
+    // reviews their own request, or a reviewer of the next step too): it waits for them.
+    entries.push(...notice("task_assigned", input.changes.assigned, {}, { includeActor: true }));
     for (const event of input.events) {
       if (event.type === "completed") {
         entries.push(

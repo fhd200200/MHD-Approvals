@@ -143,6 +143,12 @@ export const AR: Record<string, string> = {
   "Returned for changes": "أُعيد للتعديل",
   "Approval status": "حالة الاعتماد",
   "Item status": "حالة البند",
+  "Request no.": "رقم الطلب",
+  "Without a notification channel, no one is notified.": "بدون قناة إشعارات لن يصل إشعار لأحد.",
+  'Create a channel in Settings > Notification manager (type "In-app message"), then choose it here.':
+    'أنشئ قناة من الإعدادات > إدارة الإشعارات (من نوع "In-app message")، ثم اخترها هنا.',
+  "Choose a channel to tell reviewers when a request waits for them.":
+    "اختر قناة ليعرف المراجعون عندما ينتظرهم طلب.",
   "Approval requests": "طلبات الاعتماد",
   "Waiting for me": "بانتظار قراري",
   "Submitted by me": "طلباتي",

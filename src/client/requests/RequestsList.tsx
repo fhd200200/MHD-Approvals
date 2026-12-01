@@ -87,6 +87,12 @@ export function RequestsList({ api }: { api: ApprovalsApi }) {
         })}
         locale={{ emptyText: t("No requests.") }}
         columns={[
+          {
+            title: t("Request no."),
+            dataIndex: "id",
+            width: 110,
+            render: (id: number) => `#${id}`,
+          },
           { title: t("Title"), dataIndex: "title" },
           { title: t("Approval process"), dataIndex: "processTitle" },
           {

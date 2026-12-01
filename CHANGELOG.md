@@ -4,11 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [1.0.0-beta.3] - 2026-12-01
-
 ### Added
 
 - "Item status" table column for a record's line items (in its popup or on the request page): each item's status in the request (Pending, Approved, Rejected; Returned or Withdrawn while undecided), from one request per table, refreshed after approval actions. The default request page includes it.
+- The request number (`#12`): in the "Approval requests" list, the request page's title, and the request details of the "Approval actions" block.
+- The process editor picks the first in-app notification channel for a new process, and warns when no channel is chosen (no one is notified then), saying how to create one when there is none.
+
+### Fixed
+
+- A reviewer who submitted the request (or approved the previous step) was not told that the request now waits for them: "Your approval is needed" is now sent to every reviewer of the step that starts.
+
+## [1.0.0-beta.3] - 2026-12-01
 
 ### Added
 

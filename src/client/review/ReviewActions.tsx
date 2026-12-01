@@ -148,6 +148,9 @@ export function ReviewActions({
   return (
     <div data-testid="mhd-review-actions">
       <Descriptions size="small" column={1}>
+        <Descriptions.Item label={t("Request no.")}>
+          <span data-testid="mhd-request-number">#{detail.id}</span>
+        </Descriptions.Item>
         <Descriptions.Item label={t("Approval process")}>{detail.processTitle}</Descriptions.Item>
         <Descriptions.Item label={t("Status")}>
           <Tag color={STATUS_COLOR[detail.status]} data-testid="mhd-review-status">

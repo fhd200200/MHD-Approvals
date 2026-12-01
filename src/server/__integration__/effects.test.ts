@@ -171,6 +171,21 @@ describe("notifications", () => {
     expect(sent[2]!.message.content).toBe("Over budget");
   });
 
+  it("tells a reviewer about their task even when they submitted the request", async () => {
+    const alice = await w.as("alice");
+    const aliceId = w.users.alice.get("id") as number;
+    // Alice is the order's manager, so the first step waits for her own approval.
+    const order = await createOrder(alice, { code: "PO-self", total: 10, managerId: aliceId });
+    const submitted = await call(alice, "submit", { processId, sourceKey: order.id });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    await plugin.outbox.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.receivers.value).toEqual([aliceId]);
+    expect(sent[0]!.message.title).toBe(
+      `Your approval is needed: Purchase order #${(submitted.data as { id: number }).id}`,
+    );
+  });
+
   it("notifies the initiator of a return and the reviewers of a withdrawal", async () => {
     const first = await submitOrder("PO-N2");
     const manager = await w.as("manager");

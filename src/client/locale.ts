@@ -142,6 +142,7 @@ export const AR: Record<string, string> = {
   "Moved to {{step}}": "انتقل إلى مرحلة {{step}}",
   "Returned for changes": "أُعيد للتعديل",
   "Approval status": "حالة الاعتماد",
+  "Item status": "حالة البند",
   "Request no.": "رقم الطلب",
   "Without a notification channel, no one is notified.": "بدون قناة إشعارات لن يصل إشعار لأحد.",
   'Create a channel in Settings > Notification manager (type "In-app message"), then choose it here.':

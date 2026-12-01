@@ -111,6 +111,8 @@ export interface RequestDetail {
   mode: "record" | "items";
   /** The process's line items association (mode "items"). */
   itemsField?: string | null;
+  /** The collection of the line items (mode "items"). */
+  itemsCollection?: string | null;
   sourceCollection: string;
   sourceKey: string;
   title: string;

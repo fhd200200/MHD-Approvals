@@ -79,6 +79,9 @@ async function pickVariable(page: Page, item: Locator, path: Array<string | RegE
       .last()
       .click();
   }
+  // Choosing a variable closes the menu. Wait until it is gone: while it fades out, the
+  // next picker's lookup could match its items and click one that is disappearing.
+  await expect(page.locator(".ant-cascader-dropdown:visible")).toHaveCount(0);
 }
 
 test("the workflow canvas configures the approval trigger and node", async ({ page, request }) => {

@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.5] - 2026-12-01
+
 ### Added
 
 - Approval matrix: a process can take reviewers from a collection that lists who reviews what (for example per project, document type and role). It is set once per process (the collection, its document type field and value, the fields that must match the record such as Project, and the user, role, active and order fields), and each step chooses "From the approval matrix" with one or more roles. One process then serves every project.

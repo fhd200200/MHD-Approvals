@@ -245,8 +245,7 @@ function statusBatcher(client: RequestClient) {
 export class ApprovalStatusColumnModel extends TableCustomColumnModel {
   getColumnProps() {
     const collection = this.context.collection as
-      | { name: string; getFilterByTK: (r: unknown) => unknown }
-      | undefined;
+      { name: string; getFilterByTK: (r: unknown) => unknown } | undefined;
     const statuses = statusBatcher(this.context.api as RequestClient);
     const title =
       (this.props.title as string | undefined) ?? this.context.t("Approval status", { ns: NS });
@@ -287,8 +286,7 @@ function requestCache(client: RequestClient) {
 export class ItemStatusColumnModel extends TableCustomColumnModel {
   getColumnProps() {
     const collection = this.context.collection as
-      | { name: string; getFilterByTK: (r: unknown) => unknown }
-      | undefined;
+      { name: string; getFilterByTK: (r: unknown) => unknown } | undefined;
     const cache = requestCache(this.context.api as RequestClient);
     const title =
       (this.props.title as string | undefined) ?? this.context.t("Item status", { ns: NS });

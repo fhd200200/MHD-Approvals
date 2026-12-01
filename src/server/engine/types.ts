@@ -8,16 +8,7 @@ export type UserId = string;
 export type Agreement = "all" | "any";
 
 export type ConditionOperator =
-  | "eq"
-  | "ne"
-  | "gt"
-  | "gte"
-  | "lt"
-  | "lte"
-  | "in"
-  | "notIn"
-  | "empty"
-  | "notEmpty";
+  "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "in" | "notIn" | "empty" | "notEmpty";
 
 export interface StepCondition {
   /** Dot path on the source record, e.g. `total` or `department.code`. */
@@ -54,12 +45,7 @@ export interface FrozenStep {
 export type ItemStatus = "pending" | "approved" | "rejected";
 
 export type RequestStatus =
-  | "in_review"
-  | "approved"
-  | "partially_approved"
-  | "rejected"
-  | "returned"
-  | "withdrawn";
+  "in_review" | "approved" | "partially_approved" | "rejected" | "returned" | "withdrawn";
 
 export const TERMINAL_STATUSES: readonly RequestStatus[] = [
   "approved",

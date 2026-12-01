@@ -96,12 +96,7 @@ export interface Metadata {
 }
 
 export type RequestStatus =
-  | "in_review"
-  | "approved"
-  | "partially_approved"
-  | "rejected"
-  | "returned"
-  | "withdrawn";
+  "in_review" | "approved" | "partially_approved" | "rejected" | "returned" | "withdrawn";
 
 export interface Eligibility {
   latest: { id: number; status: RequestStatus } | null;
@@ -115,13 +110,7 @@ export interface UserRef {
 
 export interface RequestEvent {
   type:
-    | "submitted"
-    | "resubmitted"
-    | "decided"
-    | "advanced"
-    | "returned"
-    | "withdrawn"
-    | "completed";
+    "submitted" | "resubmitted" | "decided" | "advanced" | "returned" | "withdrawn" | "completed";
   actor: UserRef | null;
   stepIndex: number | null;
   comment: string | null;

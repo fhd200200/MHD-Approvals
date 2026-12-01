@@ -732,11 +732,9 @@ function ConditionRow({
   const { t } = useTranslation(NS);
   const form = Form.useFormInstance<FormValues>();
   const operator = Form.useWatch(["steps", step, "conditions", name, "operator"], form) as
-    | Operator
-    | undefined;
+    Operator | undefined;
   const fieldName = Form.useWatch(["steps", step, "conditions", name, "field"], form) as
-    | string
-    | undefined;
+    string | undefined;
   const operators = operatorsFor(fields.find((f) => f.value === fieldName)?.type);
   useEffect(() => {
     // A field that does not support the chosen operator switches to its first one.

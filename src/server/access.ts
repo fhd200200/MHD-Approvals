@@ -24,9 +24,7 @@ export function actorOf(ctx: Context): Actor {
 
 function can(actor: Actor, resource: string, action: string) {
   return actor.ctx.can({ roles: actor.roleNames, resource, action }) as
-    | { params?: { filter?: Data; fields?: string[] } }
-    | null
-    | undefined;
+    { params?: { filter?: Data; fields?: string[] } } | null | undefined;
 }
 
 /** True when the actor's roles grant one of the plugin's snippets (configure / listAll). */

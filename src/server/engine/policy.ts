@@ -11,8 +11,7 @@ export interface HistoryEntry {
 }
 
 export type SubmitDecision =
-  | { kind: "new" }
-  | { kind: "resubmit"; previousRequestId: string; processId: string };
+  { kind: "new" } | { kind: "resubmit"; previousRequestId: string; processId: string };
 
 /**
  * Decides whether a source record may be submitted, from that record's full

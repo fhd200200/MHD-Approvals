@@ -1,3 +1,5 @@
+import type { SnapshotField } from "../shared/fields";
+
 /** The parts of NocoBase's APIClient this plugin uses (same in the main and v2 clients). */
 export interface RequestClient {
   request(config: {
@@ -107,6 +109,8 @@ export interface RequestDetail {
   /** The process shows the request page designed in the UI editor. */
   customPage: boolean;
   mode: "record" | "items";
+  /** The process's line items association (mode "items"). */
+  itemsField?: string | null;
   sourceCollection: string;
   sourceKey: string;
   title: string;
@@ -128,6 +132,8 @@ export interface RequestDetail {
   snapshot: {
     record: Record<string, unknown>;
     items: Array<{ key: string; values: Record<string, unknown> }>;
+    /** The values worth showing (no system fields), with titles and choices. */
+    fields?: { record: SnapshotField[]; items: SnapshotField[] };
   };
   permissions: {
     decidableItemKeys: string[];

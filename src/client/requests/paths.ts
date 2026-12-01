@@ -9,14 +9,3 @@ export function parseRequestId(value: string | undefined): number | null {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
-
-/** A snapshot value as short text for the request page. */
-export function displayValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "boolean") return value ? "✓" : "✗";
-  if (typeof value === "object") {
-    const json = JSON.stringify(value);
-    return json.length > 120 ? `${json.slice(0, 117)}…` : json;
-  }
-  return String(value);
-}

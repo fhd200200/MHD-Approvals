@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requestUrl } from "../../../server/notifications";
-import { displayValue, parseRequestId, requestPath, REQUEST_ROUTE } from "../paths";
+import { parseRequestId, requestPath, REQUEST_ROUTE } from "../paths";
 
 describe("request paths", () => {
   it("matches the links in server notifications", () => {
@@ -13,12 +13,5 @@ describe("request paths", () => {
     expect(parseRequestId("0")).toBeNull();
     expect(parseRequestId("4x")).toBeNull();
     expect(parseRequestId(undefined)).toBeNull();
-  });
-
-  it("shows snapshot values briefly", () => {
-    expect(displayValue(null)).toBe("—");
-    expect(displayValue(true)).toBe("✓");
-    expect(displayValue(12)).toBe("12");
-    expect(displayValue({ a: "x".repeat(200) })).toHaveLength(118);
   });
 });

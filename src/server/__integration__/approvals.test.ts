@@ -161,7 +161,11 @@ describe("line-item approval", () => {
     };
     expect(view.permissions.decidableItemKeys).toHaveLength(3);
     // The request page follows the process's setting (off by default).
-    expect(view).toMatchObject({ processId: lineProcessId, customPage: false });
+    expect(view).toMatchObject({
+      processId: lineProcessId,
+      customPage: false,
+      itemsField: "lines",
+    });
     expect(view.snapshot.record).toHaveProperty("code", "PO-1");
     expect(view.snapshot.record).not.toHaveProperty("secretToken");
     const [laptop, mouse, desk] = view.items.map((i) => i.key);
@@ -770,6 +774,44 @@ describe("submission rules and security", () => {
     expect(snap.record).not.toHaveProperty("total");
     expect(snap.record).not.toHaveProperty("managerId");
     expect(snap.items).toEqual([]);
+  });
+
+  it("describes the snapshot's business fields and keeps related records' titles", async () => {
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, {
+      code: "PO-fields",
+      total: 12,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "Chair", qty: 4 }],
+    });
+    const { data } = await call(alice, "submit", { processId: lineProcessId, sourceKey: order.id });
+    type Field = { name: string; title: string; interface: string | null };
+    const view = (await call(alice, "get", { requestId: (data as { id: number }).id })).data as {
+      snapshot: {
+        record: Record<string, unknown>;
+        items: Array<{ values: Record<string, unknown> }>;
+        fields: { record: Field[]; items: Field[] };
+      };
+    };
+    const { record, fields } = view.snapshot;
+    const names = fields.record.map((f) => f.name);
+    expect(names).toEqual(expect.arrayContaining(["code", "total", "manager"]));
+    for (const hidden of [
+      "id",
+      "createdAt",
+      "updatedAt",
+      "createdById",
+      "managerId",
+      "secretToken",
+    ]) {
+      expect(names).not.toContain(hidden);
+    }
+    expect(fields.record.find((f) => f.name === "code")).toMatchObject({ interface: "input" });
+    // The values captured at submission still include the system fields (audit).
+    expect(record).toHaveProperty("createdById");
+    expect(record.createdBy).toMatchObject({ title: "alice" });
+    expect(record.manager).toMatchObject({ key: w.users.manager.get("id") });
+    expect(fields.items.map((f) => f.name)).toEqual(["name", "qty"]);
   });
 
   it("prevents double submission, including concurrent ones", async () => {

@@ -61,6 +61,7 @@ beforeAll(async () => {
       fields: [
         { name: "approvalType", type: "string", interface: "select" },
         { name: "approvalOrder", type: "integer", interface: "integer" },
+        { name: "stage", type: "string", interface: "input" },
         { name: "isActive", type: "boolean", interface: "checkbox" },
         {
           name: "project",
@@ -197,8 +198,14 @@ describe("approval matrix", () => {
       await db.getRepository("projects").create({ values: { name: "Mall D" } })
     ).get("id") as number;
     const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
-    const row = (user: keyof World["users"], roleName: string, approvalOrder: number | null) => ({
+    const row = (
+      user: keyof World["users"],
+      roleName: string,
+      approvalOrder: number | null,
+      stage: string | null,
+    ) => ({
       projectId: projectD,
+      stage,
       userId: id(user),
       roleName,
       approvalType: "SEQ",
@@ -208,10 +215,10 @@ describe("approval matrix", () => {
     await db.getRepository("approvalMatrix").createMany({
       records: [
         // Rows without an order come last; equal orders share a turn.
-        row("carol", "costEngineer", null),
-        row("fin2", "costEngineer", 3),
-        row("manager", "projectManager", 1),
-        row("fin1", "costManager", 3),
+        row("carol", "costEngineer", null, null),
+        row("fin2", "costEngineer", 3, "b-review"),
+        row("manager", "projectManager", 1, "c-final"),
+        row("fin1", "costManager", 3, "a-start"),
       ],
     });
     const root = await w.as("root");
@@ -286,6 +293,43 @@ describe("approval matrix", () => {
       [idOf(w.users.carol), 2, "waiting"],
     ]);
     expect(await ids("pending")).toContain(requestId);
+
+    // A text order field orders the turns by its text.
+    const byStage = await call(root, "saveProcess", {
+      values: {
+        title: "LPO by stage",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [
+          {
+            id: "seq",
+            title: "In turn",
+            agreement: "sequence",
+            matrixRoles: ["projectManager", "costManager", "costEngineer"],
+          },
+        ],
+        matrix: { ...matrix, typeValue: "SEQ", orderField: "stage" },
+        lockAfterApproval: false,
+      },
+    });
+    expect(byStage.status, JSON.stringify(byStage.error)).toBe(200);
+    const other = await alice.resource("orders").create({
+      values: { code: "PO-stage", total: 1, projectId: projectD },
+    });
+    const staged = await call(alice, "submit", {
+      processId: (byStage.data as { id: number }).id,
+      sourceKey: (other.body.data as { id: number }).id,
+    });
+    expect(staged.status, JSON.stringify(staged.error)).toBe(200);
+    const stagedView = (await call(root, "get", { requestId: (staged.data as { id: number }).id }))
+      .data as View;
+    expect(stagedView.steps[0]!.reviewers.map((r) => [r.id, r.tier])).toEqual([
+      [idOf(w.users.fin1), 0],
+      [idOf(w.users.fin2), 1],
+      [idOf(w.users.manager), 2],
+      [idOf(w.users.carol), 3],
+    ]);
   });
 
   it("refuses rather than decide on a partial matrix", async () => {

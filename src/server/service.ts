@@ -1032,23 +1032,24 @@ export class ApprovalService {
         .map(String);
     };
     const plainRows = rows.map((r) => r.toJSON() as Data);
-    // Turns by the order field: equal values share a turn, rows without one come last.
-    // (Sorted here too: databases differ on where they put empty values.)
-    const orderOf = (row: Data): number | null => {
-      if (!m.orderField) return 0;
+    // Turns by the order field: the database already sorted the rows by it (numbers,
+    // text or dates alike); equal values share a turn and rows without one come last
+    // (moved here: databases differ on where they put empty values).
+    const orderOf = (row: Data): string | null => {
+      if (!m.orderField) return "";
       const value = row[m.orderField];
-      const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-      return typeof number === "number" && Number.isFinite(number) ? number : null;
+      if (value === null || value === undefined || value === "") return null;
+      return value instanceof Date ? value.toISOString() : JSON.stringify(value);
     };
     const ordered = plainRows
       .map((row, index) => ({ row, index, order: orderOf(row) }))
-      .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.index - b.index);
+      .sort((a, b) => Number(a.order === null) - Number(b.order === null) || a.index - b.index);
     for (const step of steps) {
       const wanted = new Set(step.matrixRoles);
       const seen = new Set<string>();
       const tiers: string[][] = [];
       let tier: string[] = [];
-      let last: number | null | undefined;
+      let last: string | null | undefined;
       for (const { row, order } of ordered) {
         if (!rolesOf(row).some((r) => wanted.has(r))) continue;
         const ids = userIdsFrom(row[m.userField]).filter((id) => !seen.has(id));

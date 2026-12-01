@@ -32,7 +32,31 @@ const step = z.object({
   reviewerIds: z.array(key).max(LIMITS.maxReviewersPerStep).default([]),
   reviewerField: path.optional(),
   conditions: z.array(condition).max(10).default([]),
+  matrixRoles: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  whenEmpty: z.enum(["fail", "skip"]).optional(),
 });
+
+/** Where a process finds reviewers by role (see `ApprovalService.matrixReviewers`). */
+const matrix = z
+  .object({
+    collectionName: name,
+    userField: name,
+    roleField: name,
+    typeField: name.optional(),
+    typeValue: z.union([z.string().trim().min(1).max(200), z.number()]).optional(),
+    matches: z
+      .array(z.object({ matrixField: name, recordField: name }).strict())
+      .max(5)
+      .default([]),
+    activeField: name.optional(),
+    orderField: name.optional(),
+  })
+  .strict()
+  .refine((m) => (m.typeField === undefined) === (m.typeValue === undefined), {
+    message: "Choose both the document type field and its value.",
+    path: ["typeValue"],
+  });
+export type ProcessMatrix = z.infer<typeof matrix>;
 
 export const processInput = z
   .object({
@@ -52,6 +76,7 @@ export const processInput = z
     lockAfterApproval: z.boolean().default(true),
     notificationChannel: z.string().max(100).optional(),
     customPage: z.boolean().default(false),
+    matrix: matrix.optional(),
     numberFormat: z
       .string()
       .trim()
@@ -73,11 +98,18 @@ export const processInput = z
       ctx.addIssue({ code: "custom", path: ["steps"], message: "Step ids must be unique." });
     }
     value.steps.forEach((s, i) => {
-      if (s.reviewerIds.length === 0 && !s.reviewerField) {
+      if (s.reviewerIds.length === 0 && !s.reviewerField && !s.matrixRoles?.length) {
         ctx.addIssue({
           code: "custom",
           path: ["steps", i],
-          message: "Choose reviewers or a reviewer field.",
+          message: "Choose reviewers, a reviewer field, or roles from the approval matrix.",
+        });
+      }
+      if (s.matrixRoles?.length && !value.matrix) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", i, "matrixRoles"],
+          message: "Set up the approval matrix of the process first.",
         });
       }
     });

@@ -206,3 +206,87 @@ describe("default notification channel", () => {
     expect(emptyForm()).not.toHaveProperty("notificationChannel");
   });
 });
+
+describe("approval matrix in the form", () => {
+  const matrixRow: ProcessRow = {
+    ...row,
+    mode: "record",
+    itemsField: null,
+    matrix: {
+      collectionName: "approvalMatrix",
+      userField: "user",
+      roleField: "roles",
+      typeField: "approvalType",
+      typeValue: "LPO",
+      matches: [{ matrixField: "project", recordField: "project" }],
+      activeField: "isActive",
+      orderField: "approvalOrder",
+    },
+    steps: [
+      {
+        id: "cm",
+        title: "Cost manager",
+        agreement: "all",
+        reviewerIds: [],
+        matrixRoles: ["costManager"],
+        whenEmpty: "skip",
+      },
+    ],
+  };
+
+  it("round-trips the matrix and the steps that use it", () => {
+    const form = toFormValues(matrixRow);
+    expect(form.useMatrix).toBe(true);
+    expect(form.steps[0]).toMatchObject({
+      reviewerSource: "matrix",
+      matrixRoles: ["costManager"],
+      whenEmpty: "skip",
+    });
+    const input = toProcessInput(form, fields);
+    expect(input.matrix).toEqual(matrixRow.matrix);
+    expect(input.steps[0]).toEqual({
+      id: "cm",
+      title: "Cost manager",
+      agreement: "all",
+      reviewerIds: [],
+      matrixRoles: ["costManager"],
+      whenEmpty: "skip",
+      conditions: [],
+    });
+  });
+
+  it("sends no matrix when it is off, and only the chosen reviewer source", () => {
+    const form = toFormValues(matrixRow);
+    const off = toProcessInput({ ...form, useMatrix: false }, fields);
+    expect(off).not.toHaveProperty("matrix");
+    const users = toProcessInput(
+      {
+        ...form,
+        steps: [
+          { ...form.steps[0]!, reviewerSource: "users", reviewerIds: ["4"], whenEmpty: "fail" },
+        ],
+      },
+      fields,
+    );
+    expect(users.steps[0]).toEqual({
+      id: "cm",
+      title: "Cost manager",
+      agreement: "all",
+      reviewerIds: ["4"],
+      conditions: [],
+    });
+  });
+
+  it("leaves out an incomplete document type and empty matches", () => {
+    const form = toFormValues(matrixRow);
+    const input = toProcessInput(
+      {
+        ...form,
+        matrix: { ...form.matrix, typeValue: "  ", matches: [{ matrixField: "project" }] },
+      },
+      fields,
+    );
+    expect(input.matrix).not.toHaveProperty("typeField");
+    expect(input.matrix?.matches).toEqual([]);
+  });
+});

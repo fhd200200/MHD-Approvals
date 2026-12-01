@@ -106,9 +106,14 @@ export function userIdsFrom(value: unknown): UserId[] {
 /**
  * Resolves the configured steps against the submitted record and freezes them.
  * No matching step, or a matching step without reviewers, is an error — never an
- * automatic approval.
+ * automatic approval — unless that step is set to be skipped when nobody is found.
+ * `matrix` holds the reviewers found in the approval matrix for each step id.
  */
-export function resolveSteps(definitions: StepDefinition[], record: unknown): FrozenStep[] {
+export function resolveSteps(
+  definitions: StepDefinition[],
+  record: unknown,
+  matrix: ReadonlyMap<string, UserId[]> = new Map(),
+): FrozenStep[] {
   if (definitions.length > LIMITS.maxSteps) {
     throw new ApprovalError(
       "TOO_MANY_STEPS",
@@ -123,10 +128,14 @@ export function resolveSteps(definitions: StepDefinition[], record: unknown): Fr
     if (definition.reviewerField) {
       for (const id of userIdsFrom(readPath(record, definition.reviewerField))) ids.add(id);
     }
+    for (const id of matrix.get(definition.id) ?? []) ids.add(id);
     if (ids.size === 0) {
+      if (definition.whenEmpty === "skip") continue;
       throw new ApprovalError(
         "NO_REVIEWERS",
-        `Step "${definition.title}" has no reviewers for this record.`,
+        definition.matrixRoles?.length
+          ? `Step "${definition.title}" has no reviewers: the approval matrix has no active row with ${definition.matrixRoles.join(" / ")} for this record.`
+          : `Step "${definition.title}" has no reviewers for this record.`,
         { stepId: definition.id },
       );
     }

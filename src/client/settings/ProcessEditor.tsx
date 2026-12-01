@@ -15,7 +15,7 @@ import {
 } from "antd";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, ApprovalsApi, Metadata, ProcessRow } from "../api";
+import type { ApiError, ApprovalsApi, Metadata, MetadataField, ProcessRow } from "../api";
 import { NS } from "../locale";
 import { formatNumber, numberFormatError } from "../../shared/numbering";
 import {
@@ -90,6 +90,15 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
   const fieldOptions = (list: typeof fields) =>
     list.map((f) => ({ value: f.name, label: `${f.title} (${f.name})` }));
   const userOptions = metadata.users.map((u) => ({ value: u.id, label: u.name }));
+  const useMatrix = !!Form.useWatch("useMatrix", form);
+  const matrixCollection = Form.useWatch(["matrix", "collectionName"], form) as string | undefined;
+  const matrixRoleField = Form.useWatch(["matrix", "roleField"], form) as string | undefined;
+  const matrixFields = metadata.collections.find((c) => c.name === matrixCollection)?.fields ?? [];
+  const roleField = matrixFields.find((f) => f.name === matrixRoleField);
+  const matrixRoleOptions =
+    roleField?.target === "roles"
+      ? metadata.roles.map((r) => ({ value: r.name, label: r.title || r.name }))
+      : (roleField?.enum ?? []).map((o) => ({ value: String(o.value), label: o.label }));
   const required = [{ required: true, message: t("Required.") }];
 
   const sections = [t("Source"), t("Initiators"), t("Steps"), t("Notifications"), t("Review")];
@@ -147,9 +156,21 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
             {s.agreement === "all" ? t("All reviewers must approve") : t("One approval is enough")}
             {" — "}
             {[
-              ...(s.reviewerSource !== "field" ? s.reviewerIds.map(userName) : []),
-              ...(s.reviewerSource !== "users" && s.reviewerField ? [s.reviewerField] : []),
+              ...(s.reviewerSource === "users" || s.reviewerSource === "both"
+                ? s.reviewerIds.map(userName)
+                : []),
+              ...((s.reviewerSource === "field" || s.reviewerSource === "both") && s.reviewerField
+                ? [s.reviewerField]
+                : []),
+              ...(s.reviewerSource === "matrix"
+                ? [
+                    `${t("Approval matrix")}: ${(s.matrixRoles ?? [])
+                      .map((r) => matrixRoleOptions.find((o) => o.value === r)?.label ?? r)
+                      .join("، ")}`,
+                  ]
+                : []),
             ].join("، ")}
+            {s.whenEmpty === "skip" ? ` — ${t("Skip this step")}` : ""}
             {s.conditions.length > 0 ? ` — ${s.conditions.length} ${t("Conditions")}` : ""}
           </Descriptions.Item>
         ))}
@@ -279,6 +300,14 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         </div>
 
         <div hidden={section !== 2}>
+          <MatrixCard
+            collections={metadata.collections.map((c) => ({
+              value: c.name,
+              label: `${c.title} (${c.name})`,
+            }))}
+            matrixFields={matrixFields}
+            recordFields={fields}
+          />
           <Form.List
             name="steps"
             rules={[
@@ -299,6 +328,8 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
                     canRemove={stepFields.length > 1}
                     onRemove={() => remove(stepField.name)}
                     userOptions={userOptions}
+                    useMatrix={useMatrix}
+                    matrixRoleOptions={matrixRoleOptions}
                     reviewerFields={fieldOptions(choices.reviewerFields)}
                     conditionFields={choices.conditionFields.map((f) => ({
                       value: f.name,
@@ -425,8 +456,143 @@ interface StepCardProps {
   canRemove: boolean;
   onRemove: () => void;
   userOptions: Array<{ value: string; label: string }>;
+  useMatrix: boolean;
+  /** Roles to pick for the matrix (NocoBase roles, or the role field's choices). */
+  matrixRoleOptions: Array<{ value: string; label: string }>;
   reviewerFields: Array<{ value: string; label: string }>;
   conditionFields: Array<{ value: string; label: string; type: string }>;
+}
+
+const NUMERIC_TYPES = new Set(["integer", "bigInt", "float", "double", "decimal"]);
+
+/**
+ * Process-wide approval matrix: the collection listing who reviews what, which rows
+ * belong to this process (document type, active), how a row matches the record, and
+ * which fields hold the user, the role and the order.
+ */
+function MatrixCard({
+  collections,
+  matrixFields,
+  recordFields,
+}: {
+  collections: Array<{ value: string; label: string }>;
+  matrixFields: MetadataField[];
+  recordFields: MetadataField[];
+}) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const enabled = !!Form.useWatch("useMatrix", form);
+  const typeFieldName = Form.useWatch(["matrix", "typeField"], form) as string | undefined;
+  const required = [{ required: true, message: t("Required.") }];
+  const label = (f: MetadataField) => ({ value: f.name, label: `${f.title} (${f.name})` });
+  const comparable = (list: MetadataField[]) =>
+    list.filter((f) => !f.target || f.type === "belongsTo").map(label);
+  const typeField = matrixFields.find((f) => f.name === typeFieldName);
+  return (
+    <Card size="small" style={{ marginBottom: 16 }} data-testid="mhd-matrix-card">
+      <Form.Item
+        name="useMatrix"
+        label={t("Approval matrix")}
+        valuePropName="checked"
+        extra={t(
+          "A table that lists who reviews what (for example per project and role). Steps can then take their reviewers from it by role.",
+        )}
+        style={{ marginBottom: enabled ? 16 : 0 }}
+      >
+        <Switch data-testid="mhd-matrix-switch" />
+      </Form.Item>
+      {enabled && (
+        <>
+          <Form.Item name={["matrix", "collectionName"]} label={t("Table")} rules={required}>
+            <Select showSearch optionFilterProp="label" options={collections} />
+          </Form.Item>
+          <Space wrap align="start">
+            <Form.Item name={["matrix", "typeField"]} label={t("Document type field")}>
+              <Select allowClear style={{ width: 220 }} options={comparable(matrixFields)} />
+            </Form.Item>
+            <Form.Item
+              name={["matrix", "typeValue"]}
+              label={t("Document type of this process")}
+              rules={typeFieldName ? required : []}
+            >
+              {typeField?.enum?.length ? (
+                <Select
+                  style={{ width: 220 }}
+                  options={typeField.enum.map((o) => ({ value: String(o.value), label: o.label }))}
+                />
+              ) : (
+                <Input style={{ width: 220 }} disabled={!typeFieldName} />
+              )}
+            </Form.Item>
+          </Space>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+            {t("Rows must match the record on these fields (for example Project = Project).")}
+          </Typography.Paragraph>
+          <Form.List name={["matrix", "matches"]}>
+            {(items, { add, remove }) => (
+              <div style={{ margin: "8px 0 16px" }}>
+                {items.map((item) => (
+                  <Space key={item.key} align="start" wrap style={{ display: "flex" }}>
+                    <Form.Item name={[item.name, "matrixField"]} rules={required}>
+                      <Select
+                        placeholder={t("Table field")}
+                        style={{ width: 220 }}
+                        options={comparable(matrixFields)}
+                      />
+                    </Form.Item>
+                    <span style={{ lineHeight: "32px" }}>=</span>
+                    <Form.Item name={[item.name, "recordField"]} rules={required}>
+                      <Select
+                        placeholder={t("Record field")}
+                        style={{ width: 220 }}
+                        options={comparable(recordFields)}
+                      />
+                    </Form.Item>
+                    <Button type="link" danger onClick={() => remove(item.name)}>
+                      {t("Delete")}
+                    </Button>
+                  </Space>
+                ))}
+                <div>
+                  <Button size="small" onClick={() => add({})}>
+                    {t("Add match")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Form.List>
+          <Space wrap align="start">
+            <Form.Item name={["matrix", "userField"]} label={t("User field")} rules={required}>
+              <Select
+                style={{ width: 220 }}
+                options={matrixFields.filter((f) => f.target === "users").map(label)}
+              />
+            </Form.Item>
+            <Form.Item name={["matrix", "roleField"]} label={t("Role field")} rules={required}>
+              <Select
+                style={{ width: 220 }}
+                options={matrixFields.filter((f) => f.target !== "users").map(label)}
+              />
+            </Form.Item>
+            <Form.Item name={["matrix", "activeField"]} label={t("Active field")}>
+              <Select
+                allowClear
+                style={{ width: 220 }}
+                options={matrixFields.filter((f) => f.type === "boolean").map(label)}
+              />
+            </Form.Item>
+            <Form.Item name={["matrix", "orderField"]} label={t("Order field")}>
+              <Select
+                allowClear
+                style={{ width: 220 }}
+                options={matrixFields.filter((f) => NUMERIC_TYPES.has(f.type)).map(label)}
+              />
+            </Form.Item>
+          </Space>
+        </>
+      )}
+    </Card>
+  );
 }
 
 function StepCard({
@@ -435,6 +601,8 @@ function StepCard({
   canRemove,
   onRemove,
   userOptions,
+  useMatrix,
+  matrixRoleOptions,
   reviewerFields,
   conditionFields,
 }: StepCardProps) {
@@ -475,15 +643,41 @@ function StepCard({
             { value: "users", label: t("Specific users") },
             { value: "field", label: t("A user field on the record") },
             { value: "both", label: t("Both") },
+            { value: "matrix", label: t("From the approval matrix"), disabled: !useMatrix },
           ]}
         />
       </Form.Item>
-      {source !== "users" && (
+      {source === "matrix" && (
+        <Form.Item
+          name={[name, "matrixRoles"]}
+          label={t("Roles in the matrix")}
+          extra={t("The users of the matching rows with one of these roles review this step.")}
+          rules={[
+            { required: true, type: "array", min: 1, message: t("Choose at least one role.") },
+          ]}
+        >
+          <Select
+            mode={matrixRoleOptions.length ? "multiple" : "tags"}
+            optionFilterProp="label"
+            options={matrixRoleOptions}
+            data-testid="mhd-step-matrix-roles"
+          />
+        </Form.Item>
+      )}
+      <Form.Item name={[name, "whenEmpty"]} label={t("If no reviewer is found")}>
+        <Radio.Group
+          options={[
+            { value: "fail", label: t("Refuse the submission") },
+            { value: "skip", label: t("Skip this step") },
+          ]}
+        />
+      </Form.Item>
+      {(source === "field" || source === "both") && (
         <Form.Item name={[name, "reviewerField"]} label={t("Reviewer field")} rules={required}>
           <Select options={reviewerFields} />
         </Form.Item>
       )}
-      {source !== "field" && (
+      {(source === "users" || source === "both") && (
         <Form.Item
           name={[name, "reviewerIds"]}
           label={t("Users")}

@@ -31,8 +31,23 @@ export interface ProcessRow {
   notificationChannel?: string | null;
   customPage: boolean;
   numberFormat?: string | null;
+  matrix?: ProcessMatrix | null;
   enabled: boolean;
   revision: number;
+}
+
+/** Where a process finds reviewers by role: a collection listing who reviews what. */
+export interface ProcessMatrix {
+  collectionName: string;
+  userField: string;
+  roleField: string;
+  /** Rows of this document type only (e.g. Approval Type = "LPO"). */
+  typeField?: string;
+  typeValue?: string | number;
+  /** Matrix field = record field (e.g. Project = the request's Project). */
+  matches: Array<{ matrixField: string; recordField: string }>;
+  activeField?: string;
+  orderField?: string;
 }
 
 export interface StepRow {
@@ -42,13 +57,22 @@ export interface StepRow {
   reviewerIds?: Array<string | number>;
   reviewerField?: string;
   conditions?: Array<{ field: string; operator: string; value?: unknown }>;
+  matrixRoles?: string[];
+  whenEmpty?: "fail" | "skip";
 }
 
 export type ProcessInput = Omit<
   ProcessRow,
-  "id" | "revision" | "description" | "itemsField" | "notificationChannel" | "numberFormat"
+  | "id"
+  | "revision"
+  | "description"
+  | "itemsField"
+  | "notificationChannel"
+  | "numberFormat"
+  | "matrix"
 > & {
   numberFormat?: string;
+  matrix?: ProcessMatrix;
   description?: string;
   itemsField?: string;
   notificationChannel?: string;
@@ -60,6 +84,8 @@ export interface MetadataField {
   interface: string | null;
   title: string;
   target: string | null;
+  /** Choices of select-like fields. */
+  enum?: Array<{ value: string | number; label: string }>;
 }
 
 export interface Metadata {

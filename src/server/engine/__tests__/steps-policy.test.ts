@@ -107,10 +107,33 @@ describe("resolveSteps", () => {
       agreement: "all",
       matrixRoles: ["cost_manager"],
     };
-    expect(resolveSteps([cost], record, new Map([["cost", ["5", "6"]]]))).toEqual([
+    expect(resolveSteps([cost], record, new Map([["cost", [["5"], ["6"]]]]))).toEqual([
       { id: "cost", title: "Cost", agreement: "all", reviewerIds: ["5", "6"] },
     ]);
     expect(() => resolveSteps([cost], record)).toThrow(/approval matrix has no active row/);
+  });
+
+  it("builds the turns of a sequence step: users, then the field, then the matrix", () => {
+    const seq: StepDefinition = {
+      id: "seq",
+      title: "Seq",
+      agreement: "sequence",
+      reviewerIds: [3, "1"],
+      reviewerField: "reviewers",
+      matrixRoles: ["pm"],
+    };
+    const data = { reviewers: [{ id: 7 }, { id: 1 }, { id: 8 }] };
+    const matrix = new Map([["seq", [["9", "3"], ["10"]]]]);
+    expect(resolveSteps([seq], data, matrix)).toEqual([
+      {
+        id: "seq",
+        title: "Seq",
+        agreement: "sequence",
+        reviewerIds: ["3", "1", "7", "8", "9", "10"],
+        // A reviewer listed twice keeps their first turn; empty turns disappear.
+        tiers: [["3"], ["1"], ["7", "8"], ["9"], ["10"]],
+      },
+    ]);
   });
 
   it("skips a step without reviewers when it is set to, but never every step", () => {

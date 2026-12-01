@@ -133,7 +133,7 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "requestId", type: "bigInt", allowNull: false },
       { name: "stepIndex", type: "integer", allowNull: false },
       { name: "userId", type: "string", allowNull: false },
-      // pending | done | cancelled
+      // pending | waiting (a later turn of a "sequence" step) | done | cancelled
       { name: "status", type: "string", allowNull: false },
     ],
     indexes: [

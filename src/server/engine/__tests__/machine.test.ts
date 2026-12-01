@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   ApprovalError,
   RECORD_ITEM_ID,
+  activeTier,
   decidableItems,
   decide,
+  isReviewer,
   pendingReviewers,
   returnRequest,
   startRequest,
+  waitingReviewers,
   withdrawRequest,
   type ApprovalErrorCode,
   type EngineState,
@@ -217,5 +220,74 @@ describe("return and withdraw", () => {
   it("only the initiator can withdraw", () => {
     expect(withdrawRequest(base(), "u", "u").state.status).toBe("withdrawn");
     expectCode(() => withdrawRequest(base(), "x", "u"), "NOT_INITIATOR");
+  });
+});
+
+describe("sequence agreement", () => {
+  const seq = (tiers: string[][]): FrozenStep => ({
+    id: "seq",
+    title: "seq",
+    agreement: "sequence",
+    reviewerIds: tiers.flat(),
+    tiers,
+  });
+
+  it("asks one turn at a time and finishes after the last turn", () => {
+    let s = startRequest([seq([["1"], ["2", "3"], ["4"]])], [RECORD_ITEM_ID]);
+    expect(pendingReviewers(s)).toEqual(["1"]);
+    expect(waitingReviewers(s)).toEqual(["2", "3", "4"]);
+    expectCode(
+      () => decide(s, { reviewerId: "2", itemIds: [RECORD_ITEM_ID], decision: "approve" }),
+      "NOT_YOUR_TURN",
+    );
+    expectCode(() => returnRequest(s, "4"), "NOT_YOUR_TURN");
+    s = decide(s, { reviewerId: "1", itemIds: [RECORD_ITEM_ID], decision: "approve" }).state;
+    // Equal turns decide together, like "all".
+    expect(pendingReviewers(s)).toEqual(["2", "3"]);
+    expect(activeTier(s)).toBe(1);
+    s = decide(s, { reviewerId: "3", itemIds: [RECORD_ITEM_ID], decision: "approve" }).state;
+    expect(pendingReviewers(s)).toEqual(["2"]);
+    expect(waitingReviewers(s)).toEqual(["4"]);
+    s = decide(s, { reviewerId: "2", itemIds: [RECORD_ITEM_ID], decision: "approve" }).state;
+    expect(pendingReviewers(s)).toEqual(["4"]);
+    expect(isReviewer(s, "1")).toBe(false);
+    s = decide(s, { reviewerId: "4", itemIds: [RECORD_ITEM_ID], decision: "approve" }).state;
+    expect(s.status).toBe("approved");
+  });
+
+  it("a rejection ends the step; later turns are never asked", () => {
+    let s = startRequest([seq([["1"], ["2"]]), step("next", "all", ["9"])], [RECORD_ITEM_ID]);
+    s = decide(s, { reviewerId: "1", itemIds: [RECORD_ITEM_ID], decision: "reject" }).state;
+    expect(s.status).toBe("rejected");
+    expect(s.decisions.map((d) => d.reviewerId)).toEqual(["1"]);
+  });
+
+  it("line items: the next turn decides only the items still pending", () => {
+    let s = startRequest([seq([["1"], ["2"]])], ["a", "b", "c"]);
+    s = decide(s, { reviewerId: "1", itemIds: ["a"], decision: "reject" }).state;
+    // The turn is not over until every remaining item is decided.
+    expect(pendingReviewers(s)).toEqual(["1"]);
+    s = decide(s, { reviewerId: "1", itemIds: ["b", "c"], decision: "approve" }).state;
+    expect(pendingReviewers(s)).toEqual(["2"]);
+    expect(decidableItems(s, "2")).toEqual(["b", "c"]);
+    s = decide(s, { reviewerId: "2", itemIds: ["b"], decision: "reject" }).state;
+    s = decide(s, { reviewerId: "2", itemIds: ["c"], decision: "approve" }).state;
+    expect(statuses(s)).toEqual({ a: "rejected", b: "rejected", c: "approved" });
+    expect(s.status).toBe("partially_approved");
+  });
+
+  it("every item rejected along the turns rejects the request", () => {
+    let s = startRequest([seq([["1"], ["2"]])], ["a", "b"]);
+    s = decide(s, { reviewerId: "1", itemIds: ["a"], decision: "reject" }).state;
+    s = decide(s, { reviewerId: "1", itemIds: ["b"], decision: "approve" }).state;
+    s = decide(s, { reviewerId: "2", itemIds: ["b"], decision: "reject" }).state;
+    expect(s.status).toBe("rejected");
+  });
+
+  it("the current turn can return the request; an earlier turn cannot", () => {
+    let s = startRequest([seq([["1"], ["2"]])], [RECORD_ITEM_ID]);
+    s = decide(s, { reviewerId: "1", itemIds: [RECORD_ITEM_ID], decision: "approve" }).state;
+    expectCode(() => returnRequest(s, "1"), "NOT_YOUR_TURN");
+    expect(returnRequest(s, "2").state.status).toBe("returned");
   });
 });

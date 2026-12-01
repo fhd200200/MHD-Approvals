@@ -1,4 +1,4 @@
-import type { MetadataField, ProcessInput, ProcessMatrix, ProcessRow } from "../api";
+import type { Agreement, MetadataField, ProcessInput, ProcessMatrix, ProcessRow } from "../api";
 
 /** Operators the server accepts for step conditions. */
 export const OPERATORS = [
@@ -67,7 +67,7 @@ const emptyMatrix = (): FormMatrix => ({ matches: [] });
 export interface FormStep {
   id: string;
   title: string;
-  agreement: "all" | "any";
+  agreement: Agreement;
   /** Fixed users, a user field on the record, both (combined), or the approval matrix. */
   reviewerSource: "users" | "field" | "both" | "matrix";
   /** Roles looked up in the approval matrix (reviewerSource "matrix"). */

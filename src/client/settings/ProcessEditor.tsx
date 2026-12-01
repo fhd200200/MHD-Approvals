@@ -33,6 +33,12 @@ import {
   type Operator,
 } from "./form";
 
+const AGREEMENT_LABELS: Record<FormStep["agreement"], string> = {
+  all: "All reviewers must approve",
+  any: "One approval is enough",
+  sequence: "In order, one after another",
+};
+
 const OPERATOR_LABELS: Record<Operator, string> = {
   eq: "equals",
   ne: "does not equal",
@@ -153,7 +159,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         </Descriptions.Item>
         {v.steps.map((s, i) => (
           <Descriptions.Item key={s.id} label={`${i + 1}. ${s.title}`}>
-            {s.agreement === "all" ? t("All reviewers must approve") : t("One approval is enough")}
+            {t(AGREEMENT_LABELS[s.agreement])}
             {" — "}
             {[
               ...(s.reviewerSource === "users" || s.reviewerSource === "both"
@@ -609,6 +615,8 @@ function StepCard({
   const { t } = useTranslation(NS);
   const form = Form.useFormInstance<FormValues>();
   const source = Form.useWatch(["steps", name, "reviewerSource"], form);
+  const agreement = Form.useWatch(["steps", name, "agreement"], form);
+  const useMatrixOrder = !!Form.useWatch(["matrix", "orderField"], form);
   const required = [{ required: true, message: t("Required.") }];
   return (
     <Card
@@ -629,12 +637,31 @@ function StepCard({
       <Form.Item name={[name, "title"]} label={t("Step title")} rules={required}>
         <Input maxLength={100} />
       </Form.Item>
-      <Form.Item name={[name, "agreement"]} label={t("Agreement")}>
+      <Form.Item
+        name={[name, "agreement"]}
+        label={t("Agreement")}
+        extra={
+          agreement === "sequence"
+            ? source === "matrix"
+              ? useMatrixOrder
+                ? t(
+                    "Reviewers decide in the order of the matrix's order field; rows with the same number decide together. The next one gets the request when the one before has approved.",
+                  )
+                : t(
+                    "Set the order field of the approval matrix: without it, all reviewers decide together.",
+                  )
+              : t(
+                  "Reviewers decide one after another, in the order below. The next one gets the request when the one before has approved.",
+                )
+            : undefined
+        }
+      >
         <Radio.Group
-          options={[
-            { value: "all", label: t("All reviewers must approve") },
-            { value: "any", label: t("One approval is enough") },
-          ]}
+          options={(["all", "any", "sequence"] as const).map((value) => ({
+            value,
+            label: t(AGREEMENT_LABELS[value]),
+          }))}
+          data-testid="mhd-step-agreement"
         />
       </Form.Item>
       <Form.Item name={[name, "reviewerSource"]} label={t("Reviewers")}>
@@ -693,6 +720,9 @@ function StepCard({
           <Select mode="multiple" optionFilterProp="label" options={userOptions} />
         </Form.Item>
       )}
+      {agreement === "sequence" && (source === "users" || source === "both") && (
+        <ReviewerOrder step={name} userOptions={userOptions} />
+      )}
       <Typography.Text type="secondary">
         {t("The step applies only when every condition matches. No conditions: it always applies.")}
       </Typography.Text>
@@ -715,6 +745,56 @@ function StepCard({
         )}
       </Form.List>
     </Card>
+  );
+}
+
+/** The fixed reviewers of a "sequence" step in turn order, with buttons to reorder them. */
+function ReviewerOrder({
+  step,
+  userOptions,
+}: {
+  step: number;
+  userOptions: Array<{ value: string; label: string }>;
+}) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const ids = (Form.useWatch(["steps", step, "reviewerIds"], form) as string[] | undefined) ?? [];
+  if (ids.length < 2) return null;
+  const move = (from: number, to: number) => {
+    const next = [...ids];
+    const [moved] = next.splice(from, 1);
+    if (moved === undefined) return;
+    next.splice(to, 0, moved);
+    form.setFieldValue(["steps", step, "reviewerIds"], next);
+  };
+  return (
+    <Form.Item label={t("Order of the users")}>
+      <ol style={{ margin: 0, paddingInlineStart: 20 }} data-testid="mhd-step-reviewer-order">
+        {ids.map((id, i) => (
+          <li key={id} style={{ marginBottom: 4 }}>
+            <Space>
+              <span>{userOptions.find((o) => o.value === id)?.label ?? `#${id}`}</span>
+              <Button
+                size="small"
+                disabled={i === 0}
+                aria-label={t("Move up")}
+                onClick={() => move(i, i - 1)}
+              >
+                ▲
+              </Button>
+              <Button
+                size="small"
+                disabled={i === ids.length - 1}
+                aria-label={t("Move down")}
+                onClick={() => move(i, i + 1)}
+              >
+                ▼
+              </Button>
+            </Space>
+          </li>
+        ))}
+      </ol>
+    </Form.Item>
   );
 }
 

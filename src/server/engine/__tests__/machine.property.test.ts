@@ -1,25 +1,39 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  activeTier,
   decidableItems,
   decide,
   pendingReviewers,
   startRequest,
   stepOutcome,
+  waitingReviewers,
   type EngineState,
   type FrozenStep,
 } from "../index";
 
+type Def = { agreement: "all" | "any" | "sequence"; reviewers: string[]; tierSize: number };
+
 const stepsArb = fc.array(
   fc.record({
-    agreement: fc.constantFrom("all" as const, "any" as const),
+    agreement: fc.constantFrom("all" as const, "any" as const, "sequence" as const),
     reviewers: fc.uniqueArray(fc.constantFrom("u1", "u2", "u3", "u4"), {
       minLength: 1,
-      maxLength: 3,
+      maxLength: 4,
     }),
+    // "sequence": the reviewers are cut into turns of this size.
+    tierSize: fc.integer({ min: 1, max: 3 }),
   }),
   { minLength: 1, maxLength: 4 },
 );
+
+function tiersFor(d: Def): string[][] {
+  const tiers: string[][] = [];
+  for (let i = 0; i < d.reviewers.length; i += d.tierSize) {
+    tiers.push(d.reviewers.slice(i, i + d.tierSize));
+  }
+  return tiers;
+}
 
 /** A random but always-valid reviewer action, chosen by the seed values. */
 const choicesArb = fc.array(fc.record({ who: fc.nat(), take: fc.nat(), approve: fc.boolean() }), {
@@ -28,7 +42,7 @@ const choicesArb = fc.array(fc.record({ who: fc.nat(), take: fc.nat(), approve: 
 });
 
 function run(
-  defs: Array<{ agreement: "all" | "any"; reviewers: string[] }>,
+  defs: Def[],
   itemCount: number,
   choices: Array<{ who: number; take: number; approve: boolean }>,
 ) {
@@ -37,6 +51,7 @@ function run(
     title: `s${i}`,
     agreement: d.agreement,
     reviewerIds: d.reviewers,
+    ...(d.agreement === "sequence" ? { tiers: tiersFor(d) } : {}),
   }));
   let state: EngineState = startRequest(
     steps,
@@ -48,6 +63,21 @@ function run(
     const reviewers = pendingReviewers(state);
     // In review there must always be someone who can act.
     expect(reviewers.length).toBeGreaterThan(0);
+    const step = state.steps[state.currentStep]!;
+    if (step.agreement === "sequence") {
+      // Only one turn acts at a time; everyone after it waits, nobody before it is asked.
+      const tier = activeTier(state);
+      expect(reviewers.every((id) => step.tiers![tier]!.includes(id))).toBe(true);
+      expect(waitingReviewers(state)).toEqual(step.tiers!.slice(tier + 1).flat());
+      for (const id of waitingReviewers(state)) {
+        expect(decidableItems(state, id)).toEqual([]);
+        expect(() =>
+          decide(state, { reviewerId: id, itemIds: [state.items[0]!.id], decision: "approve" }),
+        ).toThrow();
+      }
+    } else {
+      expect(waitingReviewers(state)).toEqual([]);
+    }
     const reviewerId = reviewers[choice.who % reviewers.length]!;
     const open = decidableItems(state, reviewerId);
     expect(open.length).toBeGreaterThan(0);
@@ -98,6 +128,32 @@ describe("engine invariants (property-based)", () => {
             expect(outcomes.slice(at + 1).every((o) => o === "pending")).toBe(true);
           }
         }
+      }),
+      { numRuns: 400 },
+    );
+  });
+
+  it("in a sequence step, a turn decides an item only after every earlier turn approved it", () => {
+    fc.assert(
+      fc.property(stepsArb, fc.integer({ min: 1, max: 6 }), choicesArb, (defs, n, choices) => {
+        const { state } = run(defs, n, choices);
+        state.decisions.forEach((d, at) => {
+          const step = state.steps[d.stepIndex]!;
+          if (step.agreement !== "sequence") return;
+          const tier = step.tiers!.findIndex((t) => t.includes(d.reviewerId));
+          const before = state.decisions.slice(0, at);
+          for (const earlier of step.tiers!.slice(0, tier).flat()) {
+            expect(
+              before.some(
+                (e) =>
+                  e.stepIndex === d.stepIndex &&
+                  e.itemId === d.itemId &&
+                  e.reviewerId === earlier &&
+                  e.decision === "approve",
+              ),
+            ).toBe(true);
+          }
+        });
       }),
       { numRuns: 400 },
     );

@@ -217,6 +217,62 @@ describe("notifications", () => {
     expect(sent[3]!.receivers.value).toEqual([managerId()]);
   });
 
+  it("in a sequence step, tells each reviewer only when their turn comes", async () => {
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "In turn",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        notificationChannel: "approvals",
+        steps: [
+          {
+            id: "seq",
+            title: "Seq",
+            agreement: "sequence",
+            reviewerIds: [idOf(w.users.fin2), idOf(w.users.fin1)],
+          },
+        ],
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const alice = await w.as("alice");
+    const order = await createOrder(alice, { code: "PO-seq", total: 1, managerId: managerId() });
+    const submitted = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: order.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    const request = submitted.data as { id: number; version: number };
+    await plugin.outbox.flush();
+    expect(sent.map((s) => s.receivers.value)).toEqual([[w.users.fin2.get("id")]]);
+
+    const fin2 = await w.as("fin2");
+    const first = await call(fin2, "decide", {
+      requestId: request.id,
+      version: request.version,
+      decision: "approve",
+    });
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    await plugin.outbox.flush();
+    expect(sent.map((s) => s.receivers.value)).toEqual([
+      [w.users.fin2.get("id")],
+      [w.users.fin1.get("id")],
+    ]);
+
+    // A withdrawal is announced only to who was told about the request.
+    const withdrawn = await call(alice, "withdraw", {
+      requestId: request.id,
+      version: (first.data as { version: number }).version,
+    });
+    expect(withdrawn.status, JSON.stringify(withdrawn.error)).toBe(200);
+    await plugin.outbox.flush();
+    expect(sent.at(-1)!.message.title).toMatch(/^Withdrawn:/);
+    expect(sent.at(-1)!.receivers.value).toEqual([w.users.fin1.get("id")]);
+  });
+
   it("writes nothing when the state change rolls back", async () => {
     const before = (await outboxRows()).length;
     const alice = await w.as("alice");

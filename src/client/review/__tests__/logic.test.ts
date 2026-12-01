@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RequestDetail } from "../../api";
-import { availableActions, commentRequired, decisionItemKeys, timeline } from "../logic";
+import { availableActions, commentRequired, decisionItemKeys, stepTurns, timeline } from "../logic";
 
 const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
   id: 1,
@@ -121,6 +121,29 @@ describe("timeline", () => {
       ],
       ["Moved to {{step}}", { step: "#2" }, "blue", null, null],
       ["Rejected", {}, "red", null, null],
+    ]);
+  });
+});
+
+describe("stepTurns", () => {
+  it("groups a sequence step's reviewers by turn, with each turn's state", () => {
+    const r = (id: string, tier: number, task: string | null) => ({ id, name: id, tier, task });
+    expect(
+      stepTurns({
+        id: "s",
+        title: "S",
+        agreement: "sequence",
+        reviewers: [
+          r("A", 0, "done"),
+          r("B", 1, "pending"),
+          r("C", 1, "done"),
+          r("D", 2, "waiting"),
+        ],
+      }),
+    ).toEqual([
+      { names: ["A"], state: "done" },
+      { names: ["B", "C"], state: "now" },
+      { names: ["D"], state: "later" },
     ]);
   });
 });

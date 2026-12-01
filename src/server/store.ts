@@ -4,6 +4,7 @@ import {
   ApprovalError,
   TERMINAL_STATUSES,
   pendingReviewers,
+  waitingReviewers,
   type EngineEvent,
   type EngineState,
   type FrozenStep,
@@ -197,7 +198,11 @@ export class ApprovalStore {
     }
   }
 
-  /** Makes the pending tasks match the reviewers who can still act at the current step. */
+  /**
+   * Makes the open tasks match the current step: a pending task for each reviewer who can
+   * act now, a waiting one for each reviewer whose turn is still to come ("sequence").
+   * A waiting task that becomes pending counts as newly assigned (it is announced then).
+   */
   async syncTasks(
     requestId: number,
     state: EngineState,
@@ -205,38 +210,52 @@ export class ApprovalStore {
   ): Promise<TaskChanges> {
     const changes: TaskChanges = { assigned: [], cancelled: [] };
     const Tasks = this.model("mhdApprovalTasks");
-    const wanted = new Set(state.status === "in_review" ? pendingReviewers(state) : []);
-    const pending = await Tasks.findAll({ where: { requestId, status: "pending" }, transaction });
-    for (const task of pending) {
+    const inReview = state.status === "in_review";
+    const wanted = new Set(inReview ? pendingReviewers(state) : []);
+    const waiting = new Set(inReview ? waitingReviewers(state) : []);
+    const open = await Tasks.findAll({
+      where: { requestId, status: { [Op.in]: ["pending", "waiting"] } },
+      transaction,
+    });
+    for (const task of open) {
       const stepIndex = task.get("stepIndex") as number;
       const userId = task.get("userId") as string;
-      if (stepIndex === state.currentStep && wanted.has(userId)) continue;
+      const status = task.get("status") as string;
+      if (stepIndex === state.currentStep && wanted.has(userId)) {
+        if (status === "waiting") {
+          await task.update({ status: "pending" }, { transaction });
+          changes.assigned.push(userId);
+        }
+        continue;
+      }
+      if (stepIndex === state.currentStep && waiting.has(userId) && status === "waiting") continue;
       const acted = state.decisions.some(
         (d) => d.stepIndex === stepIndex && d.reviewerId === userId,
       );
       await task.update({ status: acted ? "done" : "cancelled" }, { transaction });
-      if (!acted) changes.cancelled.push(userId);
+      // Only a reviewer who was told about the task is told it went away.
+      if (!acted && status === "pending") changes.cancelled.push(userId);
     }
-    if (wanted.size === 0) return changes;
+    if (wanted.size === 0 && waiting.size === 0) return changes;
     const existing = await Tasks.findAll({
       where: { requestId, stepIndex: state.currentStep },
       attributes: ["userId"],
       transaction,
     });
     const have = new Set(existing.map((t) => t.get("userId") as string));
-    const missing = [...wanted].filter((userId) => !have.has(userId));
+    const missing = [
+      ...[...wanted].map((userId) => ({ userId, status: "pending" })),
+      ...[...waiting].map((userId) => ({ userId, status: "waiting" })),
+    ].filter((task) => !have.has(task.userId));
     if (missing.length > 0) {
       await Tasks.bulkCreate(
-        missing.map((userId) => ({
-          requestId,
-          stepIndex: state.currentStep,
-          userId,
-          status: "pending",
-        })),
+        missing.map((task) => ({ requestId, stepIndex: state.currentStep, ...task })),
         { transaction },
       );
     }
-    changes.assigned = missing;
+    changes.assigned.push(
+      ...missing.filter((task) => task.status === "pending").map((task) => task.userId),
+    );
     return changes;
   }
 

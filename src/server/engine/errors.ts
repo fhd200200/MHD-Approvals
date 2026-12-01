@@ -7,6 +7,7 @@ export type ApprovalErrorCode =
   | "NO_ITEMS"
   | "NOT_IN_REVIEW"
   | "NOT_A_REVIEWER"
+  | "NOT_YOUR_TURN"
   | "NOT_INITIATOR"
   | "EMPTY_DECISION"
   | "DUPLICATE_ITEM"
@@ -40,6 +41,7 @@ const HTTP_STATUS: Record<ApprovalErrorCode, number> = {
   NO_ITEMS: 422,
   NOT_IN_REVIEW: 409,
   NOT_A_REVIEWER: 403,
+  NOT_YOUR_TURN: 409,
   NOT_INITIATOR: 403,
   EMPTY_DECISION: 400,
   DUPLICATE_ITEM: 400,

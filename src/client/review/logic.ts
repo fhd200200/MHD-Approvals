@@ -14,6 +14,31 @@ export function availableActions(detail: RequestDetail): ReviewAction[] {
   return actions;
 }
 
+export interface Turn {
+  names: string[];
+  /** done: every reviewer of the turn finished; now: it is their turn; later: still to come. */
+  state: "done" | "now" | "later";
+}
+
+/** The turns of a "sequence" step, in order, from the reviewers' turn and task. */
+export function stepTurns(step: RequestDetail["steps"][number]): Turn[] {
+  const groups = new Map<number, Array<{ name: string; task: string | null }>>();
+  for (const r of step.reviewers) {
+    const tier = r.tier ?? 0;
+    groups.set(tier, [...(groups.get(tier) ?? []), { name: r.name, task: r.task }]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, reviewers]) => ({
+      names: reviewers.map((r) => r.name),
+      state: reviewers.some((r) => r.task === "pending")
+        ? ("now" as const)
+        : reviewers.every((r) => r.task === "done")
+          ? ("done" as const)
+          : ("later" as const),
+    }));
+}
+
 /** Reject and return need a comment (the server enforces it too). */
 export function commentRequired(action: ReviewAction): boolean {
   return action === "reject" || action === "return";

@@ -5,7 +5,11 @@
 
 export type UserId = string;
 
-export type Agreement = "all" | "any";
+/**
+ * How the reviewers of a step decide: everyone, one of them, or everyone in turn
+ * (tier by tier; the reviewers of one tier decide in parallel).
+ */
+export type Agreement = "all" | "any" | "sequence";
 
 export type ConditionOperator =
   "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "in" | "notIn" | "empty" | "notEmpty";
@@ -39,7 +43,13 @@ export interface FrozenStep {
   id: string;
   title: string;
   agreement: Agreement;
+  /** Every reviewer of the step; for "sequence", in order (the tiers, flattened). */
   reviewerIds: UserId[];
+  /**
+   * "sequence" only: the reviewers grouped in turns. A tier starts when every reviewer of
+   * the tiers before it has decided every item still pending. Each reviewer is in one tier.
+   */
+  tiers?: UserId[][];
 }
 
 export type ItemStatus = "pending" | "approved" | "rejected";

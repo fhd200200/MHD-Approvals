@@ -57,7 +57,9 @@ export function RequestsList({
   const { message } = App.useApp();
   // "All" needs the listAll permission; the tab is hidden once the server refuses it.
   const [canListAll, setCanListAll] = useState(true);
-  const views = settings.views.filter((v) => v !== "all" || canListAll);
+  const allowed = settings.views.filter((v) => v !== "all" || canListAll);
+  // Only "All" configured, for a reader without listAll: show their pending requests.
+  const views: ListView[] = allowed.length ? allowed : ["pending"];
   const [view, setView] = useState<ListView>(views[0] ?? "pending");
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);

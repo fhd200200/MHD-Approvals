@@ -10,15 +10,15 @@
    2. **Comment:** optional. It shows to the reviewers in the timeline.
    3. Click **Submit**.
 
-![Submit dialog](../images/12-submit-dialog.png)
+![Submit dialog](../images/en/12-submit-dialog.png)
 
 After you submit, the record status becomes **In review**, and the record is locked:
 
-![Record in review](../images/13-orders-in-review.png)
+![Record in review](../images/en/13-orders-in-review.png)
 
 If you are not allowed to submit this record, the dialog tells you why. For example, if you are not an initiator for this project in the approval matrix:
 
-![Not allowed](../images/11-submit-not-allowed.png)
+![Not allowed](../images/en/11-submit-not-allowed.png)
 
 ## Approve a request (reviewer)
 
@@ -26,7 +26,7 @@ If you are not allowed to submit this record, the dialog tells you why. For exam
 
 When your turn comes, you get a notification (the bell at the top), and the request shows in the **Waiting for me** tab:
 
-![Requests list](../images/14-requests-list.png)
+![Requests list](../images/en/14-requests-list.png)
 
 1. **Waiting for me:** the requests that are waiting for your decision now.
 2. Click the request to open its page.
@@ -41,14 +41,14 @@ You can search by request number, title or submitter name, and filter by status 
 
 ### From the request page
 
-![Request page](../images/15-request-page.png)
+![Request page](../images/en/15-request-page.png)
 
 1. **Current step:** with "In order, one after another", each turn has a box: **green ✓** is done, **blue (now)** is the one whose turn it is, and **gray** has not come yet.
 2. **Approve**, **Reject** or **Return for changes**.
 
 When you click **Approve**, a dialog opens where you can write a comment (optional):
 
-![Approve dialog](../images/16-approve-dialog.png)
+![Approve dialog](../images/en/16-approve-dialog.png)
 
 - **Reject** and **Return for changes** need a reason.
 - With line items, **Approve** on the request page approves **all the items that are waiting for your decision**. If you want to decide on certain items, use the record popup (below).
@@ -57,11 +57,11 @@ When you click **Approve**, a dialog opens where you can write a comment (option
 
 Select the items in the items table, and click **Approve selected** or **Reject selected**. Rejecting needs a reason:
 
-![Reject an item](../images/17-reject-selected.png)
+![Reject an item](../images/en/17-reject-selected.png)
 
 The result, with: (1) the roles and the status, (2) the status of each item, and (3) the timeline:
 
-![Record popup after the decision](../images/18-record-popup.png)
+![Record popup after the decision](../images/en/18-record-popup.png)
 
 - A rejected item **does not go** to the next role. The reviewer after you decides only on the remaining items.
 - If you select an item that is not waiting for your decision, it is skipped, and you are told how many items were skipped.
@@ -74,11 +74,11 @@ If the option is on in the requests block: in the **Waiting for me** tab, select
 
 When the last reviewer decides, the request finishes, and the submitter gets a notification with the result:
 
-![Request after it finished](../images/19-request-completed.png)
+![Request after it finished](../images/en/19-request-completed.png)
 
 The submitter can follow their requests in the **Submitted by me** tab:
 
-![Submitted by me](../images/20-my-requests.png)
+![Submitted by me](../images/en/20-my-requests.png)
 
 ## Return, submit again and withdraw
 

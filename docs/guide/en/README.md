@@ -17,4 +17,4 @@ This guide uses a real example: **approving local purchase orders (LPO)** for ea
 | 7   | [Notifications, Workflow and permissions](07-notifications-workflow.md) | Administrator            |
 | 8   | [FAQ and troubleshooting](08-faq.md)                                    | Everyone                 |
 
-> The screenshots are generated automatically from a real browser test on NocoBase 2.2.53 (`e2e/guide-ar.spec.ts`), so they match the interface. The orange numbers on the screenshots are the order of the steps in the explanation. The screenshots show the Arabic interface. The English interface has the same layout with English labels.
+> The screenshots are generated automatically from a real browser test on NocoBase 2.2.53 (`e2e/guide.spec.ts`, run with `GUIDE_LANG=en`), so they match the interface. The orange numbers on the screenshots are the order of the steps in the explanation.

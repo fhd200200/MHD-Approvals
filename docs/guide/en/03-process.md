@@ -72,7 +72,7 @@ Also:
 
 ![Notifications and options](../images/05-editor-options.png)
 
-1. **Notification channel:** the channel used to send "request waiting for your approval" to the reviewer, and the result to the submitter. Without a channel, nobody gets a notification.
+1. **Notification channel:** the channel used to send "Your approval is needed" to the reviewer, and the result to the submitter. Without a channel, nobody gets a notification.
 2. **Request number format:** such as `LPO-{YYYY}-{seq:4}` (gives `LPO-2026-0001`). Under it you see the first number that will be used.
    - `{seq}` is the sequence, and `{seq:4}` means 4 digits.
    - `{YYYY}` is the year, `{YY}` is the last two digits of the year, and `{MM}` is the month. If the format has a year or a month, the sequence starts again each year or each month.

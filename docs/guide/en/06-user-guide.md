@@ -34,7 +34,7 @@ When your turn comes, you get a notification (the bell at the top), and the requ
 The other tabs:
 
 - **Submitted by me:** the ones you submitted.
-- **Involving me:** any request where you have a role, even if your turn has **not come yet** in an "In order, one after another" step.
+- **Involving me:** the requests where you have a task: the ones you already decided on, the ones waiting for you now, and the ones where your turn is still to come **in the current step** with "In order, one after another". A request reaches you here only once your step has started.
 - **All:** for the administrator only.
 
 You can search by request number, title or submitter name, and filter by status or by submission date.

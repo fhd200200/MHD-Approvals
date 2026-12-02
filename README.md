@@ -32,7 +32,7 @@ To build the archive yourself: `npm ci && npm run package` (written to `release/
 
 ## Documentation
 
-**User guide (Arabic, with screenshots):** [docs/guide/ar](docs/guide/ar/README.md). An English guide will follow. The design and roadmap are in [docs/plan.md](docs/plan.md).
+**User guide (Arabic, with screenshots):** [docs/guide/ar](docs/guide/ar/README.md). English: [docs/guide/en](docs/guide/en/README.md). The design and roadmap are in [docs/plan.md](docs/plan.md).
 
 ## Development
 

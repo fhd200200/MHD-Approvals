@@ -19,7 +19,7 @@ The plugin does not create pages by itself. You add its blocks and buttons to yo
 1. Create a page (**Add menu item → Modern page (v2)**), and add the **local purchase orders** table to it with **Add block → Table**.
 2. From **Fields**, add your columns, and also **Approval status**:
 
-![Approval status column](../images/08-admin-status-column.png)
+![Approval status column](../images/en/08-admin-status-column.png)
 
 3. From the **Actions** column of the table, add **Submit for approval** and **View**.
 
@@ -27,7 +27,7 @@ The plugin does not create pages by itself. You add its blocks and buttons to yo
 
 Open **View** on any row. In the popup, from **Add block**, add **Approval actions** and **Approval timeline**:
 
-![Popup blocks](../images/09-admin-popup-blocks.png)
+![Popup blocks](../images/en/09-admin-popup-blocks.png)
 
 To approve items from the popup:
 
@@ -37,13 +37,13 @@ To approve items from the popup:
 
 The result (from the reviewer's screen):
 
-![Record popup](../images/18-record-popup.png)
+![Record popup](../images/en/18-record-popup.png)
 
 ## Requests page
 
 Create an "Approvals" page, and add the **Approval requests** block to it:
 
-![Approval requests block](../images/10-admin-requests-block.png)
+![Approval requests block](../images/en/10-admin-requests-block.png)
 
 From the block settings (in the UI editor) you can control:
 

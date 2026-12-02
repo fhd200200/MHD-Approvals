@@ -6,7 +6,7 @@ Open **Settings → MHD Approvals** and click **Add process**. The editor has 4 
 
 ## Page 1: Source
 
-![Source page](../images/01-editor-source.png)
+![Source page](../images/en/01-editor-source.png)
 
 1. **Title:** the name of the process, such as "Approval of local purchase orders". You can also write a **Description** under it.
 2. **Collection:** the collection whose records are sent for approval (here: local purchase orders).
@@ -24,7 +24,7 @@ This page has 3 parts: **Approval matrix** (optional), **Who can submit**, and *
 
 ### Approval matrix
 
-![Approval matrix in the editor](../images/02-editor-matrix.png)
+![Approval matrix in the editor](../images/en/02-editor-matrix.png)
 
 If you have a table that says who approves in each project, turn it on here (1). The full details are on the [Approval matrix page](04-approval-matrix.md). In short:
 
@@ -36,7 +36,7 @@ If you have a table that says who approves in each project, turn it on here (1).
 
 ### Who can submit
 
-![Who can submit](../images/03-editor-initiators.png)
+![Who can submit](../images/en/03-editor-initiators.png)
 
 - **With an approval matrix:**
   1. **Participation field:** choose the participation column (Participation).
@@ -47,7 +47,7 @@ If you have a table that says who approves in each project, turn it on here (1).
 
 ### Steps
 
-![Step setup](../images/04-editor-step.png)
+![Step setup](../images/en/04-editor-step.png)
 
 For each step:
 
@@ -70,7 +70,7 @@ Also:
 
 ## Page 3: Notifications and options
 
-![Notifications and options](../images/05-editor-options.png)
+![Notifications and options](../images/en/05-editor-options.png)
 
 1. **Notification channel:** the channel used to send "request waiting for your approval" to the reviewer, and the result to the submitter. Without a channel, nobody gets a notification.
 2. **Request number format:** such as `LPO-{YYYY}-{seq:4}` (gives `LPO-2026-0001`). Under it you see the first number that will be used.
@@ -86,10 +86,10 @@ On the same page:
 
 ## Page 4: Review
 
-![Review](../images/06-editor-review.png)
+![Review](../images/en/06-editor-review.png)
 
 A summary of all the settings before saving. Click **Save**, and the process appears in the list:
 
-![List of processes](../images/07-processes.png)
+![List of processes](../images/en/07-processes.png)
 
 From the list you can **Edit** the process, or disable it without deleting it. A process that has requests cannot be deleted, but you can disable it.

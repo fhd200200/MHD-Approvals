@@ -3,25 +3,111 @@ import { expect, test, type Browser, type Locator, type Page } from "@playwright
 import { addFrom, ADMIN, call, login, PASSWORD, selectRow, signIn, toggleEditor } from "./helpers";
 
 /**
- * Screenshots of the Arabic user guide (docs/guide/images). Not a regular test: it runs
- * only with GUIDE_SHOTS=1, on a fresh app (scripts/e2e-app.sh), and walks through a
- * realistic setup in the Arabic interface: an LPO process per project from an approval
- * matrix, reviewers in turn, and line items.
+ * Screenshots of the user guides: Arabic (docs/guide/images) or, with GUIDE_LANG=en,
+ * English (docs/guide/images/en). Not a regular test: it runs only with GUIDE_SHOTS=1,
+ * on a fresh app (scripts/e2e-app.sh), and walks through a realistic setup in that
+ * language's interface: an LPO process per project from an approval matrix, reviewers in
+ * turn, and line items.
  *
- *   GUIDE_SHOTS=1 npx playwright test e2e/guide-ar.spec.ts --trace off
+ *   GUIDE_SHOTS=1 [GUIDE_LANG=en] npx playwright test e2e/guide.spec.ts --trace off
  */
 test.skip(!process.env.GUIDE_SHOTS, "Guide screenshots only (GUIDE_SHOTS=1).");
+
+/** The guide's language: Arabic (default) or English (GUIDE_LANG=en). */
+const LANG = process.env.GUIDE_LANG === "en" ? "en" : "ar";
+const L = (ar: string, en: string) => (LANG === "en" ? en : ar);
+/** The English text of an Arabic label or example value. */
+const EN: Record<string, string> = {
+  "أحمد السيد": "Ahmed El-Sayed",
+  "أسمنت بورتلاندي": "Portland cement",
+  "أمر الشراء يمر على مهندس الموقع ثم التكاليف ثم مدير المشروع.":
+    "Purchase orders go to the site engineer, then cost control, then the project manager.",
+  "أميرة الجمال": "Amira El-Gamal",
+  "أمين مخزن": "Store Keeper",
+  "أوامر الشراء": "Purchase orders",
+  "أوامر الشراء المحلية": "Local purchase orders",
+  "أوامر الشراء المحلية (lpo)": "Local purchase orders (lpo)",
+  "إجراءات الاعتماد": "Approval actions",
+  "إرسال للاعتماد": "Submit for approval",
+  "إشعارات داخل التطبيق": "In-app notifications",
+  "إضافة ربط": "Add match",
+  "إيمان عبد العزيز": "Iman Abdelaziz",
+  "اسم المشروع": "Project name",
+  "اعتماد أوامر الشراء المحلية": "Local purchase order approval",
+  "اعتماد المحدد": "Approve selected",
+  "اعتماد المشروع": "Project approval",
+  الإجمالي: "Total",
+  الاعتمادات: "Approvals",
+  البنود: "Items",
+  "البنود (items)": "Items (items)",
+  التالي: "Next",
+  الدور: "Role",
+  "الدور (role)": "Role (role)",
+  الصنف: "Item name",
+  "الكميات مطابقة للمقايسة": "Quantities match the bill of quantities",
+  الكمية: "Qty",
+  "المتحدة للأسمنت": "United Cement",
+  المستخدم: "User",
+  "المستخدم (user)": "User (user)",
+  المشاريع: "Projects",
+  المشروع: "Project",
+  "المشروع (project)": "Project (project)",
+  المورد: "Supplier",
+  "النايفة ويست هيلز": "Al-Nayefa West Hills",
+  "بالترتيب، واحد بعد الآخر": "In order, one after another",
+  "بنود أمر الشراء": "LPO items",
+  "بنود السجل": "Line items",
+  "ترتيب الاعتماد": "Approval Order",
+  "ترتيب الاعتماد (approval_order)": "Approval Order (approval_order)",
+  "جدول الاعتمادات": "Approval Matrix",
+  "جدول الاعتمادات (approval_matrix)": "Approval Matrix (approval_matrix)",
+  "حالة الاعتماد": "Approval status",
+  "حالة البند": "Item status",
+  "حديد تسليح 12 مم": "Rebar 12 mm",
+  "حديد تسليح 16 مم": "Rebar 16 mm",
+  "رفض المحدد": "Reject selected",
+  "رقم أمر الشراء": "LPO number",
+  "رقم أمر الشراء (code)": "LPO number (code)",
+  "سجل الاعتماد": "Approval timeline",
+  "سعر الوحدة": "Unit price",
+  "سلك رباط": "Tie wire",
+  "شركة النيل للحديد": "Nile Steel Co.",
+  "طلبات الاعتماد": "Approval requests",
+  طلباتي: "Submitted by me",
+  "قيد المراجعة": "In review",
+  "متوفر في مخزن الموقع": "Available in the site store",
+  "مدير المشروع": "Project Manager",
+  "مدينتي - المرحلة الثانية": "Madinaty - Phase 2",
+  "مراقب التكاليف": "Cost Control",
+  مرفوض: "Rejected",
+  "مصطفى الخولي": "Mostafa El-Kholy",
+  "مطلوب للصبّة القادمة يوم الأحد": "Needed for Sunday's concrete pour",
+  "معتمد جزئيًا": "Partially approved",
+  مفعّل: "Is Active",
+  "مفعّل (is_active)": "Is Active (is_active)",
+  "مقاول باطن": "Subcontractor",
+  "مقدّم طلب": "Initiator",
+  "من جدول الاعتمادات": "From the approval matrix",
+  "مهندس موقع": "Site Engineer",
+  موظف: "Staff",
+  "نور حسن": "Nour Hassan",
+  "نوع المستند": "Approval Type",
+  "نوع المستند (approval_type)": "Approval Type (approval_type)",
+  "نوع المشاركة": "Participation",
+  "نوع المشاركة (participation)": "Participation (participation)",
+};
+const t = (ar: string) => (LANG === "en" ? (EN[ar] ?? ar) : ar);
 test.describe.configure({ mode: "serial" });
 
-const DIR = "docs/guide/images";
-const AR = "ar-EG";
+const DIR = L("docs/guide/images", "docs/guide/images/en");
+const AR = L("ar-EG", "en-US");
 
 const USERS = {
-  iman: { username: "iman", nickname: "إيمان عبد العزيز", roles: ["staff"] },
-  nour: { username: "nour", nickname: "نور حسن", roles: ["staff"] },
-  mostafa: { username: "mostafa", nickname: "مصطفى الخولي", roles: ["staff"] },
-  amira: { username: "amira", nickname: "أميرة الجمال", roles: ["staff"] },
-  ahmed: { username: "ahmed", nickname: "أحمد السيد", roles: ["staff"] },
+  iman: { username: "iman", nickname: t("إيمان عبد العزيز"), roles: ["staff"] },
+  nour: { username: "nour", nickname: t("نور حسن"), roles: ["staff"] },
+  mostafa: { username: "mostafa", nickname: t("مصطفى الخولي"), roles: ["staff"] },
+  amira: { username: "amira", nickname: t("أميرة الجمال"), roles: ["staff"] },
+  ahmed: { username: "ahmed", nickname: t("أحمد السيد"), roles: ["staff"] },
 } as const;
 type Who = keyof typeof USERS;
 
@@ -106,25 +192,25 @@ test.beforeAll(async ({ request }) => {
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
   await request.post("/api/systemSettings:update?filterByTk=1", {
     headers: { Authorization: `Bearer ${adminToken}` },
-    data: { enabledLanguages: ["ar-EG", "en-US"] },
+    data: { enabledLanguages: LANG === "en" ? ["en-US", "ar-EG"] : ["ar-EG", "en-US"] },
   });
   await admin("notificationChannels:create", {
     name: "in_app",
-    title: "إشعارات داخل التطبيق",
+    title: t("إشعارات داخل التطبيق"),
     notificationType: "in-app-message",
     options: {},
   });
   await admin("roles:create", {
     name: "staff",
-    title: "موظف",
+    title: t("موظف"),
     allowNewMenu: true,
     strategy: { actions: ["view", "create", "update", "destroy"] },
   });
   for (const [name, title] of [
-    ["store_keeper", "أمين مخزن"],
-    ["site_engineer", "مهندس موقع"],
-    ["cost_control", "مراقب التكاليف"],
-    ["project_manager", "مدير المشروع"],
+    ["store_keeper", t("أمين مخزن")],
+    ["site_engineer", t("مهندس موقع")],
+    ["cost_control", t("مراقب التكاليف")],
+    ["project_manager", t("مدير المشروع")],
   ]) {
     await admin("roles:create", { name, title, strategy: { actions: ["view"] } });
   }
@@ -135,46 +221,51 @@ test.beforeAll(async ({ request }) => {
 
   await admin("collections:create", {
     name: "projects",
-    title: "المشاريع",
-    fields: [{ name: "name", type: "string", interface: "input", uiSchema: ui("اسم المشروع") }],
+    title: t("المشاريع"),
+    fields: [{ name: "name", type: "string", interface: "input", uiSchema: ui(t("اسم المشروع")) }],
   });
-  const project = (await admin<{ id: number }>("projects:create", { name: "النايفة ويست هيلز" }))
+  const project = (await admin<{ id: number }>("projects:create", { name: t("النايفة ويست هيلز") }))
     .id;
-  await admin("projects:create", { name: "مدينتي - المرحلة الثانية" });
+  await admin("projects:create", { name: t("مدينتي - المرحلة الثانية") });
   const projectField = {
     name: "project",
     type: "belongsTo",
     target: "projects",
     foreignKey: "projectId",
     interface: "m2o",
-    uiSchema: { title: "المشروع", "x-component": "AssociationField" },
+    uiSchema: { title: t("المشروع"), "x-component": "AssociationField" },
   };
   await admin("collections:create", {
     name: "lpo_items",
-    title: "بنود أمر الشراء",
+    title: t("بنود أمر الشراء"),
     fields: [
-      { name: "item", type: "string", interface: "input", uiSchema: ui("الصنف") },
-      { name: "qty", type: "integer", interface: "integer", uiSchema: ui("الكمية", "InputNumber") },
+      { name: "item", type: "string", interface: "input", uiSchema: ui(t("الصنف")) },
+      {
+        name: "qty",
+        type: "integer",
+        interface: "integer",
+        uiSchema: ui(t("الكمية"), "InputNumber"),
+      },
       {
         name: "price",
         type: "double",
         interface: "number",
-        uiSchema: ui("سعر الوحدة", "InputNumber"),
+        uiSchema: ui(t("سعر الوحدة"), "InputNumber"),
       },
     ],
   });
   await admin("collections:create", {
     name: "lpo",
-    title: "أوامر الشراء المحلية",
+    title: t("أوامر الشراء المحلية"),
     titleField: "code",
     fields: [
-      { name: "code", type: "string", interface: "input", uiSchema: ui("رقم أمر الشراء") },
-      { name: "supplier", type: "string", interface: "input", uiSchema: ui("المورد") },
+      { name: "code", type: "string", interface: "input", uiSchema: ui(t("رقم أمر الشراء")) },
+      { name: "supplier", type: "string", interface: "input", uiSchema: ui(t("المورد")) },
       {
         name: "total",
         type: "double",
         interface: "number",
-        uiSchema: ui("الإجمالي", "InputNumber"),
+        uiSchema: ui(t("الإجمالي"), "InputNumber"),
       },
       projectField,
     ],
@@ -185,7 +276,7 @@ test.beforeAll(async ({ request }) => {
     interface: "o2m",
     target: "lpo_items",
     foreignKey: "lpoId",
-    uiSchema: { title: "البنود", "x-component": "AssociationField" },
+    uiSchema: { title: t("البنود"), "x-component": "AssociationField" },
   });
   const select = (name: string, title: string, values: Array<[string, string]>) => ({
     name,
@@ -200,21 +291,21 @@ test.beforeAll(async ({ request }) => {
   });
   await admin("collections:create", {
     name: "approval_matrix",
-    title: "جدول الاعتمادات",
+    title: t("جدول الاعتمادات"),
     fields: [
       {
         name: "approval_order",
         type: "integer",
         interface: "integer",
-        uiSchema: ui("ترتيب الاعتماد", "InputNumber"),
+        uiSchema: ui(t("ترتيب الاعتماد"), "InputNumber"),
       },
-      select("approval_type", "نوع المستند", [
+      select("approval_type", t("نوع المستند"), [
         ["LPO", "LPO"],
-        ["SUB", "مقاول باطن"],
+        ["SUB", t("مقاول باطن")],
       ]),
-      select("participation", "نوع المشاركة", [
-        ["Initiator", "مقدّم طلب"],
-        ["Approver", "معتمد"],
+      select("participation", t("نوع المشاركة"), [
+        ["Initiator", t("مقدّم طلب")],
+        ["Approver", L("معتمد", "Approver")],
       ]),
       projectField,
       {
@@ -223,7 +314,7 @@ test.beforeAll(async ({ request }) => {
         target: "users",
         foreignKey: "userId",
         interface: "m2o",
-        uiSchema: { title: "المستخدم", "x-component": "AssociationField" },
+        uiSchema: { title: t("المستخدم"), "x-component": "AssociationField" },
       },
       {
         name: "role",
@@ -232,13 +323,13 @@ test.beforeAll(async ({ request }) => {
         foreignKey: "roleName",
         targetKey: "name",
         interface: "m2o",
-        uiSchema: { title: "الدور", "x-component": "AssociationField" },
+        uiSchema: { title: t("الدور"), "x-component": "AssociationField" },
       },
       {
         name: "is_active",
         type: "boolean",
         interface: "checkbox",
-        uiSchema: { title: "مفعّل", type: "boolean", "x-component": "Checkbox" },
+        uiSchema: { title: t("مفعّل"), type: "boolean", "x-component": "Checkbox" },
       },
     ],
   });
@@ -260,21 +351,21 @@ test.beforeAll(async ({ request }) => {
 
   await admin("lpo:create", {
     code: "LPO-0451",
-    supplier: "شركة النيل للحديد",
+    supplier: t("شركة النيل للحديد"),
     total: 184500,
     projectId: project,
     items: [
-      { item: "حديد تسليح 16 مم", qty: 12, price: 9800 },
-      { item: "حديد تسليح 12 مم", qty: 6, price: 9750 },
-      { item: "سلك رباط", qty: 30, price: 250 },
+      { item: t("حديد تسليح 16 مم"), qty: 12, price: 9800 },
+      { item: t("حديد تسليح 12 مم"), qty: 6, price: 9750 },
+      { item: t("سلك رباط"), qty: 30, price: 250 },
     ],
   });
   await admin("lpo:create", {
     code: "LPO-0452",
-    supplier: "المتحدة للأسمنت",
+    supplier: t("المتحدة للأسمنت"),
     total: 42000,
     projectId: project,
-    items: [{ item: "أسمنت بورتلاندي", qty: 200, price: 210 }],
+    items: [{ item: t("أسمنت بورتلاندي"), qty: 200, price: 210 }],
   });
 });
 
@@ -284,14 +375,14 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
   await page.getByTestId("mhd-add-process").click();
   const drawer = page.locator(".ant-drawer").last();
 
-  await drawer.locator("#title").fill("اعتماد أوامر الشراء المحلية");
+  await drawer.locator("#title").fill(t("اعتماد أوامر الشراء المحلية"));
   await drawer
     .locator("#description")
-    .fill("أمر الشراء يمر على مهندس الموقع ثم التكاليف ثم مدير المشروع.");
-  await pick(page, "collectionName", "أوامر الشراء المحلية (lpo)");
-  await drawer.getByText("بنود السجل", { exact: true }).click();
-  await pick(page, "itemsField", "البنود (items)");
-  await pick(page, "titleField", "رقم أمر الشراء (code)");
+    .fill(t("أمر الشراء يمر على مهندس الموقع ثم التكاليف ثم مدير المشروع."));
+  await pick(page, "collectionName", t("أوامر الشراء المحلية (lpo)"));
+  await drawer.getByText(t("بنود السجل"), { exact: true }).click();
+  await pick(page, "itemsField", t("البنود (items)"));
+  await pick(page, "titleField", t("رقم أمر الشراء (code)"));
   await shot(page, "01-editor-source", [
     drawer.locator("#title"),
     drawer.locator(".ant-select:has(#collectionName)"),
@@ -299,21 +390,21 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
     drawer.locator(".ant-select:has(#itemsField)"),
     drawer.locator(".ant-select:has(#titleField)"),
   ]);
-  await drawer.getByRole("button", { name: "التالي" }).click();
+  await drawer.getByRole("button", { name: t("التالي") }).click();
 
   // The approval matrix.
   const card = drawer.getByTestId("mhd-matrix-card");
   await card.getByTestId("mhd-matrix-switch").click();
-  await pick(page, "matrix_collectionName", "جدول الاعتمادات (approval_matrix)");
-  await pick(page, "matrix_typeField", "نوع المستند (approval_type)");
+  await pick(page, "matrix_collectionName", t("جدول الاعتمادات (approval_matrix)"));
+  await pick(page, "matrix_typeField", t("نوع المستند (approval_type)"));
   await pick(page, "matrix_typeValue", "LPO");
-  await card.getByRole("button", { name: "إضافة ربط" }).click();
-  await pick(page, "matrix_matches_0_matrixField", "المشروع (project)");
-  await pick(page, "matrix_matches_0_recordField", "المشروع (project)");
-  await pick(page, "matrix_userField", "المستخدم (user)");
-  await pick(page, "matrix_roleField", "الدور (role)");
-  await pick(page, "matrix_activeField", "مفعّل (is_active)");
-  await pick(page, "matrix_orderField", "ترتيب الاعتماد (approval_order)");
+  await card.getByRole("button", { name: t("إضافة ربط") }).click();
+  await pick(page, "matrix_matches_0_matrixField", t("المشروع (project)"));
+  await pick(page, "matrix_matches_0_recordField", t("المشروع (project)"));
+  await pick(page, "matrix_userField", t("المستخدم (user)"));
+  await pick(page, "matrix_roleField", t("الدور (role)"));
+  await pick(page, "matrix_activeField", t("مفعّل (is_active)"));
+  await pick(page, "matrix_orderField", t("ترتيب الاعتماد (approval_order)"));
   await card.scrollIntoViewIfNeeded();
   await shot(page, "02-editor-matrix", [
     card.getByTestId("mhd-matrix-switch"),
@@ -326,8 +417,8 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
 
   // Who can submit: the matrix's initiator rows.
   const initiators = drawer.getByTestId("mhd-initiators-card");
-  await pick(page, "matrix_participationField", "نوع المشاركة (participation)");
-  await pick(page, "matrix_initiatorValue", "مقدّم طلب");
+  await pick(page, "matrix_participationField", t("نوع المشاركة (participation)"));
+  await pick(page, "matrix_initiatorValue", t("مقدّم طلب"));
   await initiators.scrollIntoViewIfNeeded();
   await shot(page, "03-editor-initiators", [
     initiators.locator(".ant-select:has(#matrix_participationField)"),
@@ -336,10 +427,10 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
 
   // One step, reviewers in turn from the matrix.
   const step = drawer.locator(".ant-card").filter({ has: page.locator("#steps_0_title") });
-  await step.locator("#steps_0_title").fill("اعتماد المشروع");
-  await step.getByText("بالترتيب، واحد بعد الآخر", { exact: true }).click();
-  await step.getByText("من جدول الاعتمادات", { exact: true }).click();
-  for (const role of ["مهندس موقع", "مراقب التكاليف", "مدير المشروع"]) {
+  await step.locator("#steps_0_title").fill(t("اعتماد المشروع"));
+  await step.getByText(t("بالترتيب، واحد بعد الآخر"), { exact: true }).click();
+  await step.getByText(t("من جدول الاعتمادات"), { exact: true }).click();
+  for (const role of [t("مهندس موقع"), t("مراقب التكاليف"), t("مدير المشروع")]) {
     await pick(page, "steps_0_matrixRoles", role);
   }
   await step.scrollIntoViewIfNeeded();
@@ -349,17 +440,17 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
     step.locator("#steps_0_reviewerSource"),
     step.locator(".ant-select:has(#steps_0_matrixRoles)"),
   ]);
-  await drawer.getByRole("button", { name: "التالي" }).click();
+  await drawer.getByRole("button", { name: t("التالي") }).click();
 
   await drawer.locator("#numberFormat").fill("LPO-{YYYY}-{seq:4}");
   await shot(page, "05-editor-options", [
     drawer.locator(".ant-select:has(#notificationChannel)"),
     drawer.locator("#numberFormat"),
   ]);
-  await drawer.getByRole("button", { name: "التالي" }).click();
+  await drawer.getByRole("button", { name: t("التالي") }).click();
   await shot(page, "06-editor-review");
   await page.getByTestId("mhd-save-process").click();
-  await expect(page.locator(".ant-table-tbody")).toContainText("اعتماد أوامر الشراء المحلية");
+  await expect(page.locator(".ant-table-tbody")).toContainText(t("اعتماد أوامر الشراء المحلية"));
   await shot(page, "07-processes");
   await close();
 });
@@ -386,26 +477,32 @@ test("the administrator adds the approval blocks to pages", async ({ browser }) 
   const { page, close } = await as(browser, "admin");
   await toggleEditor(page);
 
-  ordersUrl = await createPage(page, "أوامر الشراء");
+  ordersUrl = await createPage(page, t("أوامر الشراء"));
   await page.getByRole("button", { name: "Add block" }).first().hover();
   await page.waitForTimeout(1500);
   await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
   await page.waitForTimeout(1500);
-  await page.getByRole("menuitem", { name: "أوامر الشراء المحلية", exact: true }).last().click();
+  await page
+    .getByRole("menuitem", { name: t("أوامر الشراء المحلية"), exact: true })
+    .last()
+    .click();
   await page.mouse.move(5, 880);
   const fields = page.getByRole("button", { name: "Fields" }).first();
-  for (const f of ["رقم أمر الشراء", "المورد", "الإجمالي", "حالة الاعتماد"]) {
+  for (const f of [t("رقم أمر الشراء"), t("المورد"), t("الإجمالي"), t("حالة الاعتماد")]) {
     await addFrom(page, fields, f);
   }
-  for (const a of ["إرسال للاعتماد", "View"]) {
+  for (const a of [t("إرسال للاعتماد"), "View"]) {
     await page.locator("th", { hasText: "Actions" }).first().hover();
     await addFrom(page, page.locator("span[aria-label=plus]").last(), a);
   }
   // The column menu, showing the plugin's "Approval status" column.
   await fields.hover();
-  await page.getByRole("menuitem", { name: "حالة الاعتماد" }).last().waitFor();
+  await page
+    .getByRole("menuitem", { name: t("حالة الاعتماد") })
+    .last()
+    .waitFor();
   await shot(page, "08-admin-status-column", [
-    page.getByRole("menuitem", { name: "حالة الاعتماد" }).last(),
+    page.getByRole("menuitem", { name: t("حالة الاعتماد") }).last(),
   ]);
   await page.mouse.move(5, 880);
 
@@ -413,44 +510,59 @@ test("the administrator adds the approval blocks to pages", async ({ browser }) 
   await lpoRow(page, "LPO-0451").getByRole("button", { name: "View" }).click();
   const popup = page.locator(".ant-drawer").last();
   await popup.getByRole("button", { name: "Add block" }).last().hover();
-  await page.getByRole("menuitem", { name: "إجراءات الاعتماد" }).last().waitFor();
-  await page.getByRole("menuitem", { name: "سجل الاعتماد" }).last().scrollIntoViewIfNeeded();
+  await page
+    .getByRole("menuitem", { name: t("إجراءات الاعتماد") })
+    .last()
+    .waitFor();
+  await page
+    .getByRole("menuitem", { name: t("سجل الاعتماد") })
+    .last()
+    .scrollIntoViewIfNeeded();
   await shot(page, "09-admin-popup-blocks", [
-    page.getByRole("menuitem", { name: "إجراءات الاعتماد" }).last(),
-    page.getByRole("menuitem", { name: "سجل الاعتماد" }).last(),
+    page.getByRole("menuitem", { name: t("إجراءات الاعتماد") }).last(),
+    page.getByRole("menuitem", { name: t("سجل الاعتماد") }).last(),
   ]);
   await page.mouse.move(5, 880);
-  for (const b of ["إجراءات الاعتماد", "سجل الاعتماد"]) {
+  for (const b of [t("إجراءات الاعتماد"), t("سجل الاعتماد")]) {
     await addFrom(page, popup.getByRole("button", { name: "Add block" }).last(), b);
   }
   await popup.getByRole("button", { name: "Add block" }).last().hover();
   await page.locator(".ant-dropdown-menu-submenu-title", { hasText: "Table" }).last().hover();
   await page.getByText("Associated records", { exact: true }).hover();
   await page
-    .getByRole("menuitem", { name: /البنود/ })
+    .getByRole("menuitem", { name: new RegExp(t("البنود")) })
     .last()
     .click();
   await page.mouse.move(5, 880);
   const itemFields = popup.getByRole("button", { name: "Fields" }).last();
-  for (const f of ["الصنف", "الكمية", "حالة البند"]) {
+  for (const f of [t("الصنف"), t("الكمية"), t("حالة البند")]) {
     await addFrom(page, itemFields, f);
   }
-  for (const a of ["اعتماد المحدد", "رفض المحدد"]) {
+  for (const a of [t("اعتماد المحدد"), t("رفض المحدد")]) {
     await addFrom(page, popup.getByRole("button", { name: "Actions" }).last(), a);
   }
-  await expect(popup.getByRole("button", { name: "اعتماد المحدد" })).toBeVisible();
+  await expect(popup.getByRole("button", { name: t("اعتماد المحدد") })).toBeVisible();
   await page.goto(ordersUrl);
 
   // A page with the requests list.
-  approvalsUrl = await createPage(page, "الاعتمادات");
+  approvalsUrl = await createPage(page, t("الاعتمادات"));
   await page.waitForTimeout(1500);
   await page.getByRole("button", { name: "Add block" }).first().hover();
-  await page.getByRole("menuitem", { name: "طلبات الاعتماد" }).last().waitFor();
-  await page.getByRole("menuitem", { name: "طلبات الاعتماد" }).last().scrollIntoViewIfNeeded();
+  await page
+    .getByRole("menuitem", { name: t("طلبات الاعتماد") })
+    .last()
+    .waitFor();
+  await page
+    .getByRole("menuitem", { name: t("طلبات الاعتماد") })
+    .last()
+    .scrollIntoViewIfNeeded();
   await shot(page, "10-admin-requests-block", [
-    page.getByRole("menuitem", { name: "طلبات الاعتماد" }).last(),
+    page.getByRole("menuitem", { name: t("طلبات الاعتماد") }).last(),
   ]);
-  await page.getByRole("menuitem", { name: "طلبات الاعتماد" }).last().click();
+  await page
+    .getByRole("menuitem", { name: t("طلبات الاعتماد") })
+    .last()
+    .click();
   await page.mouse.move(5, 880);
   await expect(page.getByTestId("mhd-requests-list")).toBeVisible();
   await toggleEditor(page);
@@ -461,7 +573,9 @@ test("a store keeper submits an LPO", async ({ browser }) => {
   // Someone who is not an initiator of the project cannot.
   const other = await as(browser, "mostafa");
   await other.page.goto(ordersUrl);
-  await lpoRow(other.page, "LPO-0451").getByRole("button", { name: "إرسال للاعتماد" }).click();
+  await lpoRow(other.page, "LPO-0451")
+    .getByRole("button", { name: t("إرسال للاعتماد") })
+    .click();
   await expect(other.page.getByTestId("mhd-submit-dialog")).toBeVisible();
   await shot(other.page, "11-submit-not-allowed", [other.page.getByTestId("mhd-submit-dialog")]);
   await other.close();
@@ -469,16 +583,16 @@ test("a store keeper submits an LPO", async ({ browser }) => {
   const { page, close } = await as(browser, "iman");
   await page.goto(ordersUrl);
   const row = lpoRow(page, "LPO-0451");
-  await row.getByRole("button", { name: "إرسال للاعتماد" }).click();
+  await row.getByRole("button", { name: t("إرسال للاعتماد") }).click();
   const dialog = page.getByTestId("mhd-submit-dialog");
-  await page.getByTestId("mhd-submit-comment").fill("مطلوب للصبّة القادمة يوم الأحد");
+  await page.getByTestId("mhd-submit-comment").fill(t("مطلوب للصبّة القادمة يوم الأحد"));
   await shot(page, "12-submit-dialog", [
     dialog.locator(".ant-radio-wrapper").first(),
     page.getByTestId("mhd-submit-comment"),
     page.getByTestId("mhd-submit-confirm"),
   ]);
   await page.getByTestId("mhd-submit-confirm").click();
-  await expect(row.getByTestId("mhd-status-tag")).toHaveText("قيد المراجعة");
+  await expect(row.getByTestId("mhd-status-tag")).toHaveText(t("قيد المراجعة"));
   await shot(page, "13-orders-in-review", [row.getByTestId("mhd-status-tag")]);
   await close();
 });
@@ -503,7 +617,7 @@ test("the site engineer approves from the requests list and the request page", a
     page.getByTestId("mhd-action-approve"),
   ]);
   await page.getByTestId("mhd-action-approve").click();
-  await page.locator(".ant-modal:visible textarea").fill("الكميات مطابقة للمقايسة");
+  await page.locator(".ant-modal:visible textarea").fill(t("الكميات مطابقة للمقايسة"));
   await shot(page, "16-approve-dialog", [page.locator(".ant-modal:visible textarea")]);
   await page.getByTestId("mhd-action-confirm").click();
   await expect(page.getByTestId("mhd-turn-2")).toHaveAttribute("data-state", "now");
@@ -517,18 +631,18 @@ test("cost control rejects one item and approves the rest in the record popup", 
   await page.goto(ordersUrl);
   await lpoRow(page, "LPO-0451").getByRole("button", { name: "View" }).click();
   const popup = page.locator(".ant-drawer").last();
-  await expect(popup.getByTestId("mhd-review-status").first()).toHaveText("قيد المراجعة");
+  await expect(popup.getByTestId("mhd-review-status").first()).toHaveText(t("قيد المراجعة"));
   const items = popup.locator(".ant-table").last();
   const item = (name: string) => items.locator("tbody tr", { hasText: name }).first();
-  await selectRow(item("سلك رباط"));
-  await popup.getByRole("button", { name: "رفض المحدد" }).click();
-  await page.getByTestId("mhd-bulk-comment").fill("متوفر في مخزن الموقع");
+  await selectRow(item(t("سلك رباط")));
+  await popup.getByRole("button", { name: t("رفض المحدد") }).click();
+  await page.getByTestId("mhd-bulk-comment").fill(t("متوفر في مخزن الموقع"));
   await shot(page, "17-reject-selected", [page.getByTestId("mhd-bulk-dialog")]);
   await page.getByTestId("mhd-bulk-confirm").click();
-  await expect(item("سلك رباط")).toContainText("مرفوض");
-  await selectRow(item("حديد تسليح 16 مم"));
-  await selectRow(item("حديد تسليح 12 مم"));
-  await popup.getByRole("button", { name: "اعتماد المحدد" }).click();
+  await expect(item(t("سلك رباط"))).toContainText(t("مرفوض"));
+  await selectRow(item(t("حديد تسليح 16 مم")));
+  await selectRow(item(t("حديد تسليح 12 مم")));
+  await popup.getByRole("button", { name: t("اعتماد المحدد") }).click();
   await page.getByTestId("mhd-bulk-confirm").click();
   await expect(popup.getByTestId("mhd-turn-3").first()).toHaveAttribute("data-state", "now");
   await shot(page, "18-record-popup", [
@@ -544,7 +658,7 @@ test("the project manager approves; the LPO ends partially approved", async ({ b
   await page.goto(`/admin/mhd-approvals/requests/${requestId}`);
   await page.getByTestId("mhd-action-approve").click();
   await page.getByTestId("mhd-action-confirm").click();
-  await expect(page.getByTestId("mhd-review-status")).toHaveText("معتمد جزئيًا");
+  await expect(page.getByTestId("mhd-review-status")).toHaveText(t("معتمد جزئيًا"));
   await shot(page, "19-request-completed", [
     page.getByTestId("mhd-review-status"),
     page.getByTestId("mhd-request-page").locator(".ant-card").last(),
@@ -554,8 +668,8 @@ test("the project manager approves; the LPO ends partially approved", async ({ b
   const iman = await as(browser, "iman");
   await iman.page.goto(approvalsUrl);
   const list = iman.page.getByTestId("mhd-requests-list");
-  await list.getByRole("tab", { name: "طلباتي" }).click();
-  await expect(list).toContainText("معتمد جزئيًا");
-  await shot(iman.page, "20-my-requests", [list.getByRole("tab", { name: "طلباتي" })]);
+  await list.getByRole("tab", { name: t("طلباتي") }).click();
+  await expect(list).toContainText(t("معتمد جزئيًا"));
+  await shot(iman.page, "20-my-requests", [list.getByRole("tab", { name: t("طلباتي") })]);
   await iman.close();
 });

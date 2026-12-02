@@ -149,8 +149,8 @@ export function resolveSteps(
       if (definition.whenEmpty === "skip") continue;
       throw new ApprovalError(
         "NO_REVIEWERS",
-        definition.matrixRoles?.length
-          ? `Step "${definition.title}" has no reviewers: the approval matrix has no active row with ${definition.matrixRoles.join(" / ")} for this record.`
+        definition.fromMatrix
+          ? `Step "${definition.title}" has no reviewers: the approval matrix has no active approver row for this record.`
           : `Step "${definition.title}" has no reviewers for this record.`,
         { stepId: definition.id },
       );

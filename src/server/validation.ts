@@ -32,16 +32,16 @@ const step = z.object({
   reviewerIds: z.array(key).max(LIMITS.maxReviewersPerStep).default([]),
   reviewerField: path.optional(),
   conditions: z.array(condition).max(10).default([]),
-  matrixRoles: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  /** Reviewers from the process's approval matrix (see `ApprovalService.matrixReviewers`). */
+  fromMatrix: z.boolean().optional(),
   whenEmpty: z.enum(["fail", "skip"]).optional(),
 });
 
-/** Where a process finds reviewers by role (see `ApprovalService.matrixReviewers`). */
+/** Where a process finds its reviewers (see `ApprovalService.matrixReviewers`). */
 const matrix = z
   .object({
     collectionName: name,
     userField: name,
-    roleField: name,
     typeField: name.optional(),
     typeValue: z.union([z.string().trim().min(1).max(200), z.number()]).optional(),
     matches: z
@@ -105,21 +105,29 @@ export const processInput = z
       ctx.addIssue({ code: "custom", path: ["steps"], message: "Step ids must be unique." });
     }
     value.steps.forEach((s, i) => {
-      if (s.reviewerIds.length === 0 && !s.reviewerField && !s.matrixRoles?.length) {
+      if (s.reviewerIds.length === 0 && !s.reviewerField && !s.fromMatrix) {
         ctx.addIssue({
           code: "custom",
           path: ["steps", i],
-          message: "Choose reviewers, a reviewer field, or roles from the approval matrix.",
+          message: "Choose reviewers, a reviewer field, or the approval matrix.",
         });
       }
-      if (s.matrixRoles?.length && !value.matrix) {
+      if (s.fromMatrix && !value.matrix) {
         ctx.addIssue({
           code: "custom",
-          path: ["steps", i, "matrixRoles"],
+          path: ["steps", i, "fromMatrix"],
           message: "Set up the approval matrix of the process first.",
         });
       }
     });
+    // Every such step would get the same reviewers: the matrix has no roles to tell them apart.
+    if (value.steps.filter((s) => s.fromMatrix).length > 1) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps"],
+        message: "Only one step can take its reviewers from the approval matrix.",
+      });
+    }
   });
 export type ProcessInput = z.infer<typeof processInput>;
 

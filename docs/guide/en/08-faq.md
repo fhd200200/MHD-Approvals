@@ -15,17 +15,17 @@ You are not one of the initiators in this process:
 
 A step has no reviewers for this record. Possible reasons:
 
-- There is no row in the approval matrix with this role for the project.
+- There is no approver row in the approval matrix for this project and document type.
 - The row is disabled (not active).
 - The reviewer field on the record is empty.
 
-The fix: add the row, or set the step to **Skip this step** if this role does not exist in every project.
+The fix: add the row, or set the step to **Skip this step** if some projects have no approvers in the table.
 
 ### "No approval step applies to this record." when submitting
 
 None of the process's steps has its conditions met by this record: for example, every step has a condition on the total, and the record is below all of them. Add a step without conditions, or check the conditions.
 
-The same message appears when every step whose conditions match is set to **Skip this step** and none of them finds a reviewer (for example, the project has no rows with those roles in the approval matrix). Then check the reviewers of those steps.
+The same message appears when every step whose conditions match is set to **Skip this step** and none of them finds a reviewer (for example, the project has no approver rows in the approval matrix). Then check the reviewers of those steps.
 
 A process never approves a record automatically without reviewers.
 

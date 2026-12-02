@@ -107,13 +107,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
   const userOptions = metadata.users.map((u) => ({ value: u.id, label: u.name }));
   const useMatrix = !!Form.useWatch("useMatrix", form);
   const matrixCollection = Form.useWatch(["matrix", "collectionName"], form) as string | undefined;
-  const matrixRoleField = Form.useWatch(["matrix", "roleField"], form) as string | undefined;
   const matrixFields = metadata.collections.find((c) => c.name === matrixCollection)?.fields ?? [];
-  const roleField = matrixFields.find((f) => f.name === matrixRoleField);
-  const matrixRoleOptions =
-    roleField?.target === "roles"
-      ? metadata.roles.map((r) => ({ value: r.name, label: r.title || r.name }))
-      : (roleField?.enum ?? []).map((o) => ({ value: String(o.value), label: o.label }));
   const required = [{ required: true, message: t("Required.") }];
 
   const sections = [t("Source"), t("Initiators and steps"), t("Notifications"), t("Review")];
@@ -186,13 +180,7 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
               ...((s.reviewerSource === "field" || s.reviewerSource === "both") && s.reviewerField
                 ? [s.reviewerField]
                 : []),
-              ...(s.reviewerSource === "matrix"
-                ? [
-                    `${t("Approval matrix")}: ${(s.matrixRoles ?? [])
-                      .map((r) => matrixRoleOptions.find((o) => o.value === r)?.label ?? r)
-                      .join("، ")}`,
-                  ]
-                : []),
+              ...(s.reviewerSource === "matrix" ? [t("Approval matrix")] : []),
             ].join("، ")}
             {s.whenEmpty === "skip" ? ` — ${t("Skip this step")}` : ""}
             {s.conditions.length > 0 ? ` — ${s.conditions.length} ${t("Conditions")}` : ""}
@@ -327,6 +315,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
               {
                 validator: async (_, steps: FormStep[]) => {
                   if (!steps?.length) throw new Error(t("Add at least one step."));
+                  if (steps.filter((s) => s.reviewerSource === "matrix").length > 1) {
+                    throw new Error(
+                      t("Only one step can take its reviewers from the approval matrix."),
+                    );
+                  }
                 },
               },
             ]}
@@ -342,7 +335,6 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
                     onRemove={() => remove(stepField.name)}
                     userOptions={userOptions}
                     useMatrix={useMatrix}
-                    matrixRoleOptions={matrixRoleOptions}
                     reviewerFields={fieldOptions(choices.reviewerFields)}
                     conditionFields={choices.conditionFields.map((f) => ({
                       value: f.name,
@@ -553,8 +545,6 @@ interface StepCardProps {
   onRemove: () => void;
   userOptions: Array<{ value: string; label: string }>;
   useMatrix: boolean;
-  /** Roles to pick for the matrix (NocoBase roles, or the role field's choices). */
-  matrixRoleOptions: Array<{ value: string; label: string }>;
   reviewerFields: Array<{ value: string; label: string }>;
   conditionFields: Array<{ value: string; label: string; type: string }>;
 }
@@ -564,7 +554,7 @@ const NUMERIC_TYPES = new Set(["integer", "bigInt", "float", "double", "decimal"
 /**
  * Process-wide approval matrix: the collection listing who reviews what, which rows
  * belong to this process (document type, active), how a row matches the record, and
- * which fields hold the user, the role and the order.
+ * which fields hold the user and the order.
  */
 function MatrixCard({
   collections,
@@ -591,7 +581,7 @@ function MatrixCard({
         label={t("Approval matrix")}
         valuePropName="checked"
         extra={t(
-          "A table that lists who reviews what (for example per project and role). Steps can then take their reviewers from it by role.",
+          "A table that lists who reviews what (for example per project). A step can then take its reviewers from it.",
         )}
         style={{ marginBottom: enabled ? 16 : 0 }}
       >
@@ -664,12 +654,6 @@ function MatrixCard({
                 options={matrixFields.filter((f) => f.target === "users").map(label)}
               />
             </Form.Item>
-            <Form.Item name={["matrix", "roleField"]} label={t("Role field")} rules={required}>
-              <Select
-                style={{ width: 220 }}
-                options={matrixFields.filter((f) => f.target !== "users").map(label)}
-              />
-            </Form.Item>
             <Form.Item name={["matrix", "activeField"]} label={t("Active field")}>
               <Select
                 allowClear
@@ -698,7 +682,6 @@ function StepCard({
   onRemove,
   userOptions,
   useMatrix,
-  matrixRoleOptions,
   reviewerFields,
   conditionFields,
 }: StepCardProps) {
@@ -765,21 +748,11 @@ function StepCard({
         />
       </Form.Item>
       {source === "matrix" && (
-        <Form.Item
-          name={[name, "matrixRoles"]}
-          label={t("Roles in the matrix")}
-          extra={t("The users of the matching rows with one of these roles review this step.")}
-          rules={[
-            { required: true, type: "array", min: 1, message: t("Choose at least one role.") },
-          ]}
-        >
-          <Select
-            mode={matrixRoleOptions.length ? "multiple" : "tags"}
-            optionFilterProp="label"
-            options={matrixRoleOptions}
-            data-testid="mhd-step-matrix-roles"
-          />
-        </Form.Item>
+        <Typography.Paragraph type="secondary" data-testid="mhd-step-matrix-note">
+          {t(
+            "The users of the matrix rows that match the record review this step (initiator rows excepted).",
+          )}
+        </Typography.Paragraph>
       )}
       <Form.Item name={[name, "whenEmpty"]} label={t("If no reviewer is found")}>
         <Radio.Group

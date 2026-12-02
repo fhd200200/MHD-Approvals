@@ -43,7 +43,7 @@ export interface FormValues {
   steps: FormStep[];
   notificationChannel?: string;
   numberFormat?: string;
-  /** Approval matrix (process-wide); steps can then take reviewers from it by role. */
+  /** Approval matrix (process-wide); a step can then take its reviewers from it. */
   useMatrix: boolean;
   matrix: FormMatrix;
   lockAfterApproval: boolean;
@@ -54,7 +54,6 @@ export interface FormValues {
 export interface FormMatrix {
   collectionName?: string;
   userField?: string;
-  roleField?: string;
   typeField?: string;
   typeValue?: string;
   matches: Array<{ matrixField?: string; recordField?: string }>;
@@ -73,8 +72,6 @@ export interface FormStep {
   agreement: Agreement;
   /** Fixed users, a user field on the record, both (combined), or the approval matrix. */
   reviewerSource: "users" | "field" | "both" | "matrix";
-  /** Roles looked up in the approval matrix (reviewerSource "matrix"). */
-  matrixRoles?: string[];
   /** When no reviewer is found: refuse the submission, or skip the step. */
   whenEmpty?: "fail" | "skip";
   reviewerIds: string[];
@@ -163,7 +160,7 @@ export function toFormValues(row: ProcessRow): FormValues {
       id: s.id,
       title: s.title,
       agreement: s.agreement,
-      reviewerSource: s.matrixRoles?.length
+      reviewerSource: s.fromMatrix
         ? "matrix"
         : s.reviewerField
           ? s.reviewerIds?.length
@@ -172,7 +169,6 @@ export function toFormValues(row: ProcessRow): FormValues {
           : "users",
       reviewerIds: (s.reviewerIds ?? []).map(String),
       reviewerField: s.reviewerField,
-      matrixRoles: s.matrixRoles ?? [],
       whenEmpty: s.whenEmpty ?? "fail",
       conditions: (s.conditions ?? []).map(conditionToForm),
     })),
@@ -183,7 +179,6 @@ export function toFormValues(row: ProcessRow): FormValues {
       ? {
           collectionName: row.matrix.collectionName,
           userField: row.matrix.userField,
-          roleField: row.matrix.roleField,
           typeField: row.matrix.typeField,
           typeValue: row.matrix.typeValue === undefined ? undefined : String(row.matrix.typeValue),
           matches: row.matrix.matches ?? [],
@@ -247,9 +242,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
       ...((s.reviewerSource === "field" || s.reviewerSource === "both") && s.reviewerField
         ? { reviewerField: s.reviewerField }
         : {}),
-      ...(s.reviewerSource === "matrix" && s.matrixRoles?.length
-        ? { matrixRoles: s.matrixRoles }
-        : {}),
+      ...(s.reviewerSource === "matrix" ? { fromMatrix: true } : {}),
       ...(s.whenEmpty === "skip" ? { whenEmpty: "skip" as const } : {}),
       conditions: s.conditions
         .filter((c) => c.field)
@@ -300,7 +293,6 @@ export function toMatrixInput(m: FormMatrix): ProcessMatrix {
   return {
     collectionName: m.collectionName ?? "",
     userField: m.userField ?? "",
-    roleField: m.roleField ?? "",
     ...(m.typeField && typeValue ? { typeField: m.typeField, typeValue } : {}),
     matches: (m.matches ?? [])
       .filter((x) => x.matrixField && x.recordField)

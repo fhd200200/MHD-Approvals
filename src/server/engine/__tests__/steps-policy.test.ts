@@ -105,12 +105,14 @@ describe("resolveSteps", () => {
       id: "cost",
       title: "Cost",
       agreement: "all",
-      matrixRoles: ["cost_manager"],
+      fromMatrix: true,
     };
     expect(resolveSteps([cost], record, new Map([["cost", [["5"], ["6"]]]]))).toEqual([
       { id: "cost", title: "Cost", agreement: "all", reviewerIds: ["5", "6"] },
     ]);
-    expect(() => resolveSteps([cost], record)).toThrow(/approval matrix has no active row/);
+    expect(() => resolveSteps([cost], record)).toThrow(
+      /approval matrix has no active approver row/,
+    );
   });
 
   it("builds the turns of a sequence step: users, then the field, then the matrix", () => {
@@ -120,7 +122,7 @@ describe("resolveSteps", () => {
       agreement: "sequence",
       reviewerIds: [3, "1"],
       reviewerField: "reviewers",
-      matrixRoles: ["pm"],
+      fromMatrix: true,
     };
     const data = { reviewers: [{ id: 7 }, { id: 1 }, { id: 8 }] };
     const matrix = new Map([["seq", [["9", "3"], ["10"]]]]);
@@ -141,7 +143,7 @@ describe("resolveSteps", () => {
       id: "cm",
       title: "Cost manager",
       agreement: "all",
-      matrixRoles: ["cost_manager"],
+      fromMatrix: true,
       whenEmpty: "skip",
     };
     expect(resolveSteps([optional, defs[0]!], record).map((s) => s.id)).toEqual(["manager"]);

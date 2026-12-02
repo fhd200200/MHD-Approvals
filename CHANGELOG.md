@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- Approval matrix without roles: the matrix no longer has a "Role field", and a step set to "From the approval matrix" no longer chooses roles. The step takes every approver row of the record (same document type, active, matching fields such as Project; initiator rows excepted), in the order field's order. A person's role belongs to their user, not to the matrix, so it is not copied there. Only one step of a process can take its reviewers from the matrix, because two would get the same people.
+- Existing processes keep working without any action: a step that took matrix rows by role now takes all the approver rows, and the role field is ignored. A process with two or more steps from the matrix must be changed to one when it is next edited (until then, each of them takes all the approver rows).
+- API: a step's `matrixRoles` is replaced by `"fromMatrix": true`, and the matrix's `roleField` is removed. A save that sends `roleField` is refused (`INVALID_INPUT`).
+- No database change: updating the plugin is enough (no `yarn nocobase upgrade` needed).
+
 ## [1.0.0-beta.6] - 2026-12-02
 
 ### Added

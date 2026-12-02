@@ -73,6 +73,27 @@ interface ProcessRow {
 
 const plain = (row: Model) => row.get({ plain: true }) as Data;
 
+/**
+ * A saved process in the current shape. Processes saved before 1.0.0-beta.7 picked
+ * matrix rows by role: a step with `matrixRoles` now takes the matrix's approver rows
+ * (`fromMatrix`), and the matrix's `roleField` is dropped.
+ */
+function processData(row: Model): Data {
+  const data = plain(row);
+  const steps = (data.steps ?? []) as Array<Data & { matrixRoles?: unknown[] }>;
+  const matrix = data.matrix as Data | null | undefined;
+  if (matrix) {
+    const rest = { ...matrix };
+    delete rest.roleField;
+    data.matrix = rest;
+  }
+  data.steps = steps.map(({ matrixRoles, ...step }) =>
+    matrixRoles?.length ? { ...step, fromMatrix: true } : step,
+  );
+  return data;
+}
+const processRow = (row: Model) => processData(row) as unknown as ProcessRow;
+
 /** At most this many approval matrix rows are read for one submission. */
 export const MATRIX_ROW_LIMIT = 1000;
 
@@ -119,12 +140,12 @@ export class ApprovalService {
   async listProcesses(actor: Actor) {
     requireCapability(actor, "configure");
     const rows = await this.store.model("mhdApprovalProcesses").findAll({ order: [["id", "ASC"]] });
-    return rows.map(plain);
+    return rows.map(processData);
   }
 
   async getProcess(actor: Actor, id: number) {
     requireCapability(actor, "configure");
-    return plain(await this.findProcess(id));
+    return processData(await this.findProcess(id));
   }
 
   async saveProcess(actor: Actor, id: number | undefined, values: ProcessInput) {
@@ -259,7 +280,7 @@ export class ApprovalService {
   async boundCollections(): Promise<Set<string>> {
     const rows = await this.store.model("mhdApprovalProcesses").findAll();
     const names = new Set<string>();
-    for (const p of rows.map((row) => plain(row) as unknown as ProcessRow)) {
+    for (const p of rows.map((row) => processRow(row))) {
       names.add(p.collectionName);
       if (!this.db.getCollection(p.collectionName)) continue;
       const binding = bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined });
@@ -374,8 +395,8 @@ export class ApprovalService {
     const actor = who.checks;
     return this.transaction(async (transaction) => {
       // Shared lock: a concurrent deletion waits, then sees this request and refuses.
-      const processRow = await this.findProcess(input.processId, transaction, "share");
-      const process = plain(processRow) as unknown as ProcessRow;
+      const processModel = await this.findProcess(input.processId, transaction, "share");
+      const process = processRow(processModel);
       if (!process.enabled) {
         throw new ApprovalError("PROCESS_DISABLED", "This approval process is disabled.");
       }
@@ -1046,8 +1067,8 @@ export class ApprovalService {
 
   /**
    * Reviewers from the process's approval matrix, per step id: the users of the
-   * matrix rows of the process's document type, active, matching the record on the
-   * configured fields, and holding one of the step's roles; in the matrix's order.
+   * matrix rows of the process's document type, active, and matching the record on the
+   * configured fields (except initiator rows); in the matrix's order.
    * Read with the system's rights: the initiator need not see the matrix.
    */
   private async matrixReviewers(
@@ -1058,37 +1079,16 @@ export class ApprovalService {
   ): Promise<Map<string, string[][]>> {
     const result = new Map<string, string[][]>();
     const m = process.matrix;
-    const steps = process.steps.filter((s) => s.matrixRoles?.length);
+    const steps = process.steps.filter((s) => s.fromMatrix);
     if (!m || steps.length === 0) return result;
     const scope = this.matrixScope(m, sourceName, record);
     // A record without a matching value matches no row (its steps then fail or are skipped).
     if (!scope) return result;
     const { table, column } = scope;
-    const filter = [...scope.filter];
-    const role = table.getField(m.roleField);
     const user = table.getField(m.userField);
-    // The related role's key: the association's own target key, else the target's key.
-    const roleTarget = isAssociation(role)
-      ? this.db.getCollection(role?.target as string)
-      : undefined;
-    const roleKey = roleTarget
-      ? ((role?.options.targetKey as string | undefined) ??
-        (roleTarget.options.filterTargetKey as string | undefined) ??
-        primaryKey(roleTarget))
-      : undefined;
-    // Only rows with one of the steps' roles (list-valued plain fields are matched below).
-    const wanted = [...new Set(steps.flatMap((s) => s.matrixRoles ?? []))];
-    if (roleKey) filter.push({ [`${m.roleField}.${roleKey}`]: { $in: wanted } });
-    else if (role?.type !== "array" && role?.type !== "json") {
-      filter.push({ [m.roleField]: { $in: wanted } });
-    }
-    const appends = [
-      ...(isAssociation(role) ? [m.roleField] : []),
-      ...(isAssociation(user) ? [m.userField] : []),
-    ];
     const rows: Model[] = await this.db.getRepository(m.collectionName).find({
-      filter: filter.length ? { $and: filter } : {},
-      ...(appends.length ? { appends } : {}),
+      filter: scope.filter.length ? { $and: scope.filter } : {},
+      ...(isAssociation(user) ? { appends: [m.userField] } : {}),
       sort: [...(m.orderField ? [m.orderField] : []), primaryKey(table)],
       limit: MATRIX_ROW_LIMIT + 1,
       transaction,
@@ -1101,15 +1101,6 @@ export class ApprovalService {
       );
     }
 
-    // The role values of a row: plain value(s), or the related roles' keys.
-    const rolesOf = (row: Data): string[] => {
-      const value = row[m.roleField];
-      const list = Array.isArray(value) ? value : [value];
-      return list
-        .map((v) => (v !== null && typeof v === "object" && roleKey ? (v as Data)[roleKey] : v))
-        .filter((v) => v !== null && v !== undefined && v !== "")
-        .map(String);
-    };
     // Rows of initiators (see `matrixInitiators`) never review.
     const plainRows = rows
       .map((r) => r.toJSON() as Data)
@@ -1126,26 +1117,22 @@ export class ApprovalService {
     const ordered = plainRows
       .map((row, index) => ({ row, index, order: orderOf(row) }))
       .sort((a, b) => Number(a.order === null) - Number(b.order === null) || a.index - b.index);
-    for (const step of steps) {
-      const wanted = new Set(step.matrixRoles);
-      const seen = new Set<string>();
-      const tiers: string[][] = [];
-      let tier: string[] = [];
-      let last: string | null | undefined;
-      for (const { row, order } of ordered) {
-        if (!rolesOf(row).some((r) => wanted.has(r))) continue;
-        const ids = userIdsFrom(row[m.userField]).filter((id) => !seen.has(id));
-        if (ids.length === 0) continue;
-        ids.forEach((id) => seen.add(id));
-        if (tiers.length === 0 || order !== last) {
-          tier = [];
-          tiers.push(tier);
-        }
-        tier.push(...ids);
-        last = order;
+    const seen = new Set<string>();
+    const tiers: string[][] = [];
+    let tier: string[] = [];
+    let last: string | null | undefined;
+    for (const { row, order } of ordered) {
+      const ids = userIdsFrom(row[m.userField]).filter((id) => !seen.has(id));
+      if (ids.length === 0) continue;
+      ids.forEach((id) => seen.add(id));
+      if (tiers.length === 0 || order !== last) {
+        tier = [];
+        tiers.push(tier);
       }
-      result.set(step.id, tiers);
+      tier.push(...ids);
+      last = order;
     }
+    for (const step of steps) result.set(step.id, tiers);
     return result;
   }
 
@@ -1199,7 +1186,7 @@ export class ApprovalService {
           actor.userId,
           String(request.get("processId")),
         );
-        const row = plain(process) as unknown as ProcessRow;
+        const row = processRow(process);
         canResubmit =
           process.get("enabled") === true &&
           policy.kind === "resubmit" &&
@@ -1380,7 +1367,7 @@ export class ApprovalService {
     for (const row of processes) {
       results.push(
         await (async () => {
-          const process = plain(row) as unknown as ProcessRow;
+          const process = processRow(row);
           if (!this.isInitiator(actor, process)) {
             return {
               id: process.id,

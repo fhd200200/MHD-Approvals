@@ -31,7 +31,7 @@ If you have a table that says who approves in each project, turn it on here (1).
 2. **Table:** your approval matrix table.
 3. **Document type field** and **Document type of this process:** so that the process takes only the LPO rows.
 4. **Add match:** a row must match the request on these fields, such as **Project = Project**. You can add more than one match (for example the company too).
-5. **User field**, **Role field** and **Active field:** the columns that hold the person, their role, and whether the row is active.
+5. **User field** and **Active field:** the columns that hold the person, and whether the row is active.
 6. **Order field:** the order column (Approval Order). It sets the order for the "In order, one after another" rule.
 
 ### Who can submit
@@ -57,16 +57,18 @@ For each step:
    - **Specific users:** you choose them by name. With the "In order, one after another" rule, **Order of the users** appears under them, with ▲▼ arrows to change the order.
    - **A user field on the record:** such as "department manager" on the record itself.
    - **Both.**
-   - **From the approval matrix:** by role.
-4. **Roles in the matrix** (if the reviewers come from the matrix): the users of the matching rows who have one of these roles are the reviewers of the step.
+   - **From the approval matrix:** all the approver rows that match the record (same type and project, active), in the order column's order. Initiator rows are not counted.
+4. **A note under the reviewers** (if the reviewers come from the matrix): it reminds you that the users of the matching rows are the reviewers of the step. There is nothing to choose: the table decides who.
+
+> **Only one step** of a process can take its reviewers from the approval matrix. Two steps from the table would get the same people, so the editor refuses and says so.
 
 Also:
 
-- **If no reviewer is found:** **Refuse the submission** (the default), or **Skip this step**. Skipping is useful for a role that exists in some projects and not in others.
+- **If no reviewer is found:** **Refuse the submission** (the default), or **Skip this step**. Skipping is useful when some projects have no approvers in the table and the request should go on to the other steps.
 - **Conditions:** the step runs only if all its conditions are met, such as "Total at least 100,000". With no conditions, it always runs.
 - **Add step:** for more than one step. The request goes through them in order.
 
-> **In order, or separate steps?** If the order is the same in every project, you can make one step for each role. But if the order or the number of approvers differs from project to project, make **one step with "In order, one after another"** and let the approval matrix control everything.
+> **With an approval matrix:** make **one step, "In order, one after another"**, from the table, and let the order column (Approval Order) say who comes before whom in each project. If you need someone fixed in every project (such as the finance director), add them in another step with **Specific users**.
 
 ## Page 3: Notifications and options
 

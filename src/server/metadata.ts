@@ -205,13 +205,6 @@ export function validateMatrix(db: Database, input: ProcessInput): void {
       `The matrix's user field "${m.userField}" must point to users.`,
     );
   }
-  const role = table.getField(m.roleField);
-  if (!role || isSensitive(role)) {
-    throw new ApprovalError(
-      "INVALID_PROCESS",
-      `The matrix's role field "${m.roleField}" does not exist on "${m.collectionName}".`,
-    );
-  }
   if (m.typeField) requireComparable(table, m.typeField, "The document type field");
   if (m.activeField && table.getField(m.activeField)?.type !== "boolean") {
     throw new ApprovalError(

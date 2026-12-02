@@ -164,8 +164,8 @@ export const AR: Record<string, string> = {
   "Request no.": "رقم الطلب",
   "Request number": "رقم الطلب",
   "Approval matrix": "جدول الاعتمادات",
-  "A table that lists who reviews what (for example per project and role). Steps can then take their reviewers from it by role.":
-    "جدول يحدد من يعتمد ماذا (مثلًا لكل مشروع ودور). بعدها تستطيع كل مرحلة أن تأخذ مراجعيها منه حسب الدور.",
+  "A table that lists who reviews what (for example per project). A step can then take its reviewers from it.":
+    "جدول يحدد من يعتمد ماذا (مثلًا لكل مشروع). بعدها تستطيع مرحلة أن تأخذ مراجعيها منه.",
   Table: "الجدول",
   "Document type field": "حقل نوع المستند",
   "Document type of this process": "نوع المستند لهذا المسار",
@@ -175,14 +175,13 @@ export const AR: Record<string, string> = {
   "Record field": "حقل الطلب",
   "Add match": "إضافة ربط",
   "User field": "حقل المستخدم",
-  "Role field": "حقل الدور",
   "Active field": "حقل التفعيل",
   "Order field": "حقل الترتيب",
   "From the approval matrix": "من جدول الاعتمادات",
-  "Roles in the matrix": "الأدوار في الجدول",
-  "The users of the matching rows with one of these roles review this step.":
-    "يراجع هذه المرحلة مستخدمو السطور المطابقة الذين لديهم أحد هذه الأدوار.",
-  "Choose at least one role.": "اختر دورًا واحدًا على الأقل.",
+  "The users of the matrix rows that match the record review this step (initiator rows excepted).":
+    "يراجع هذه المرحلة مستخدمو سطور الجدول المطابقة للطلب (عدا سطور مقدّمي الطلب).",
+  "Only one step can take its reviewers from the approval matrix.":
+    "مرحلة واحدة فقط يمكنها أن تأخذ مراجعيها من جدول الاعتمادات.",
   "If no reviewer is found": "إذا لم يوجد مراجع",
   "Refuse the submission": "رفض الإرسال",
   "Skip this step": "تخطي هذه المرحلة",

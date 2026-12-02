@@ -153,9 +153,10 @@ test("an administrator sets up a two-step line-item process", async ({ page }) =
   await docShot(page, "process-source");
   await drawer.getByRole("button", { name: "Next" }).click();
 
-  // Initiators: anyone who can view the record.
-  await drawer.getByRole("button", { name: "Next" }).click();
-
+  // Initiators (anyone who can view the record) and steps, on one page.
+  await expect(drawer.getByTestId("mhd-initiators-card")).toContainText(
+    "Leave both empty to let anyone who can view the record submit it.",
+  );
   // Steps: the manager, then finance for orders of 1000 or more.
   const steps = drawer.locator(".ant-card").filter({ has: page.getByLabel("Step title") });
   await steps.nth(0).getByLabel("Step title").fill("Manager");

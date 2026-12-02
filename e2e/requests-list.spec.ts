@@ -73,7 +73,7 @@ test("the process editor previews the number format", async ({ page }) => {
     .getByText("Edit", { exact: true })
     .click();
   const drawer = page.locator(".ant-drawer").last();
-  for (let i = 0; i < 3; i++) await drawer.getByRole("button", { name: "Next" }).click();
+  for (let i = 0; i < 2; i++) await drawer.getByRole("button", { name: "Next" }).click();
   const format = drawer.getByTestId("mhd-number-format");
   await expect(format).toHaveValue("LPO-{seq:5}");
   await expect(drawer.getByTestId("mhd-number-preview")).toContainText("LPO-00001");

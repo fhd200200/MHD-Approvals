@@ -220,6 +220,9 @@ export function validateMatrix(db: Database, input: ProcessInput): void {
     );
   }
   if (m.orderField) requireComparable(table, m.orderField, "The order field");
+  if (m.participationField) {
+    requireComparable(table, m.participationField, "The participation field");
+  }
   for (const match of m.matches) {
     requireComparable(table, match.matrixField, "The matrix field");
     requireComparable(source, match.recordField, "The record field");

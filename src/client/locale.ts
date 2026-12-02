@@ -57,6 +57,14 @@ export const AR: Record<string, string> = {
   "Reviewers decide one after another, in the order below. The next one gets the request when the one before has approved.":
     "يعتمد المراجعون واحدًا بعد الآخر بالترتيب أدناه. يصل الطلب للتالي بعد موافقة من قبله.",
   "Order of the users": "ترتيب المستخدمين",
+  "Initiators and steps": "مقدّمو الطلب والمراحل",
+  "Who can submit": "مَن يقدّم الطلب",
+  "Participation field": "حقل نوع المشاركة",
+  "Leave empty to choose users and roles instead.":
+    "اتركه فارغًا لاختيار مستخدمين وأدوار بدلًا من ذلك.",
+  "Value for initiators": "قيمة مقدّم الطلب",
+  "The users of the matching rows with this value can submit the record (several rows: any of them). A record without such a row cannot be submitted. These rows never review.":
+    "يقدّم الطلبَ مستخدمو الصفوف المطابقة التي تحمل هذه القيمة (لو أكثر من صف: أيٌّ منهم). السجل الذي ليس له صف كهذا لا يمكن تقديمه. هذه الصفوف لا تعتمد أبدًا.",
   "Move up": "لأعلى",
   "Move down": "لأسفل",
   now: "الآن",

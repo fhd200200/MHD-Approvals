@@ -60,6 +60,9 @@ export interface FormMatrix {
   matches: Array<{ matrixField?: string; recordField?: string }>;
   activeField?: string;
   orderField?: string;
+  /** Initiators from the matrix: rows whose participation field holds `initiatorValue`. */
+  participationField?: string;
+  initiatorValue?: string;
 }
 
 const emptyMatrix = (): FormMatrix => ({ matches: [] });
@@ -186,6 +189,9 @@ export function toFormValues(row: ProcessRow): FormValues {
           matches: row.matrix.matches ?? [],
           activeField: row.matrix.activeField,
           orderField: row.matrix.orderField,
+          participationField: row.matrix.participationField,
+          initiatorValue:
+            row.matrix.initiatorValue === undefined ? undefined : String(row.matrix.initiatorValue),
         }
       : emptyMatrix(),
     lockAfterApproval: row.lockAfterApproval,
@@ -230,7 +236,9 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     mode: values.mode,
     ...(values.mode === "items" && values.itemsField ? { itemsField: values.itemsField } : {}),
     titleField: values.titleField ?? "",
-    initiators: { userIds: values.initiatorUserIds, roleNames: values.initiatorRoles },
+    initiators: usesMatrixInitiators(values)
+      ? { userIds: [], roleNames: [] }
+      : { userIds: values.initiatorUserIds, roleNames: values.initiatorRoles },
     steps: values.steps.map((s) => ({
       id: s.id,
       title: s.title.trim(),
@@ -299,5 +307,18 @@ export function toMatrixInput(m: FormMatrix): ProcessMatrix {
       .map((x) => ({ matrixField: x.matrixField as string, recordField: x.recordField as string })),
     ...(m.activeField ? { activeField: m.activeField } : {}),
     ...(m.orderField ? { orderField: m.orderField } : {}),
+    // A participation field without a value is sent as is, so that the server refuses it
+    // rather than the restriction silently disappearing.
+    ...(m.participationField ? { participationField: m.participationField } : {}),
+    ...(m.participationField && m.initiatorValue?.trim()
+      ? { initiatorValue: m.initiatorValue.trim() }
+      : {}),
   };
+}
+
+/** Whether the form takes the initiators from the approval matrix (fixed ones are then unused). */
+export function usesMatrixInitiators(values: Pick<FormValues, "useMatrix" | "matrix">): boolean {
+  return (
+    values.useMatrix && !!values.matrix.participationField && !!values.matrix.initiatorValue?.trim()
+  );
 }

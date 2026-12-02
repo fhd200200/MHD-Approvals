@@ -62,6 +62,7 @@ beforeAll(async () => {
         { name: "approvalType", type: "string", interface: "select" },
         { name: "approvalOrder", type: "integer", interface: "integer" },
         { name: "stage", type: "string", interface: "input" },
+        { name: "participation", type: "string", interface: "select" },
         { name: "isActive", type: "boolean", interface: "checkbox" },
         {
           name: "project",
@@ -330,6 +331,149 @@ describe("approval matrix", () => {
       [idOf(w.users.manager), 2],
       [idOf(w.users.carol), 3],
     ]);
+  });
+
+  it("takes the initiators from the matrix: any of them may submit, nobody else", async () => {
+    const db = w.app.db;
+    const projectE = (
+      await db.getRepository("projects").create({ values: { name: "Port E" } })
+    ).get("id") as number;
+    const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
+    const row = (
+      user: keyof World["users"],
+      roleName: string,
+      participation: string | null,
+      projectId = projectE,
+    ) => ({
+      projectId,
+      userId: id(user),
+      roleName,
+      approvalType: "INI",
+      approvalOrder: 1,
+      isActive: true,
+      participation,
+    });
+    await db.getRepository("approvalMatrix").createMany({
+      records: [
+        // Two initiators (e.g. two store keepers). Alice also holds the reviewing role:
+        // an initiator row never reviews.
+        row("alice", "projectManager", "Initiator"),
+        row("bob", "costEngineer", "Initiator"),
+        row("manager", "projectManager", "Approver"),
+        // An empty participation is an approver too.
+        row("fin2", "projectManager", null),
+        // Project A has approvers but no initiator.
+        row("manager", "projectManager", "Approver", projectA),
+      ],
+    });
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "Initiators from the matrix",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        // Fixed initiators no longer apply once the matrix lists them.
+        initiators: { userIds: [id("fin1")], roleNames: [] },
+        steps: [{ id: "pm", title: "PM", agreement: "all", matrixRoles: ["projectManager"] }],
+        matrix: {
+          ...matrix,
+          typeValue: "INI",
+          participationField: "participation",
+          initiatorValue: "Initiator",
+        },
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const processId = (saved.data as { id: number }).id;
+
+    const order = async (projectId: number) =>
+      (
+        (
+          await (await w.as("root")).resource("orders").create({
+            values: { code: `PO-ini-${Math.random()}`, total: 1, projectId },
+          })
+        ).body.data as { id: number }
+      ).id;
+    const eligible = async (user: keyof World["users"], sourceKey: number) => {
+      const res = await call(await w.as(user), "eligibility", {
+        collectionName: "orders",
+        sourceKey,
+      });
+      const p = (
+        res.data as { processes: Array<{ id: number; canSubmit: boolean; reason: string | null }> }
+      ).processes.find((x) => x.id === processId);
+      return [p?.canSubmit, p?.reason];
+    };
+
+    const first = await order(projectE);
+    expect(await eligible("alice", first)).toEqual([true, null]);
+    expect(await eligible("bob", first)).toEqual([true, null]);
+    expect(await eligible("fin1", first)).toEqual([false, "NOT_ELIGIBLE"]);
+
+    const refused = await call(await w.as("fin1"), "submit", { processId, sourceKey: first });
+    expect(refused.status).toBe(403);
+    expect(refused.error?.code).toBe("NOT_ELIGIBLE");
+    expect(refused.error?.message).toMatch(/not an initiator/);
+
+    const byAlice = await call(await w.as("alice"), "submit", { processId, sourceKey: first });
+    expect(byAlice.status, JSON.stringify(byAlice.error)).toBe(200);
+    expect(await stepsOf((byAlice.data as { id: number }).id)).toEqual([
+      ["pm", [idOf(w.users.manager), idOf(w.users.fin2)]],
+    ]);
+    // Returned, then the initiator's row is deactivated: no resubmission is offered.
+    const aliceRequest = byAlice.data as { id: number; version: number };
+    const returned = await call(await w.as("manager"), "return", {
+      requestId: aliceRequest.id,
+      version: aliceRequest.version,
+      comment: "Fix it",
+    });
+    expect(returned.status, JSON.stringify(returned.error)).toBe(200);
+    const canResubmit = async () =>
+      (
+        (await call(await w.as("alice"), "get", { requestId: aliceRequest.id })).data as {
+          permissions: { canResubmit: boolean };
+        }
+      ).permissions.canResubmit;
+    expect(await canResubmit()).toBe(true);
+    await db.getRepository("approvalMatrix").update({
+      filter: { userId: id("alice"), participation: "Initiator", projectId: projectE },
+      values: { isActive: false },
+    });
+    expect(await canResubmit()).toBe(false);
+    await db.getRepository("approvalMatrix").update({
+      filter: { userId: id("alice"), participation: "Initiator", projectId: projectE },
+      values: { isActive: true },
+    });
+
+    const byBob = await call(await w.as("bob"), "submit", {
+      processId,
+      sourceKey: await order(projectE),
+    });
+    expect(byBob.status, JSON.stringify(byBob.error)).toBe(200);
+
+    // A project without an initiator row cannot be submitted by anyone.
+    const orphan = await order(projectA);
+    expect(await eligible("alice", orphan)).toEqual([false, "NOT_ELIGIBLE"]);
+    const none = await call(await w.as("alice"), "submit", { processId, sourceKey: orphan });
+    expect(none.status).toBe(403);
+    expect(none.error?.message).toMatch(/no initiator for this record/);
+
+    // Settings: both or neither, and the field must exist.
+    const save = (m: Record<string, unknown>) =>
+      call(root, "saveProcess", {
+        values: {
+          title: "Bad",
+          collectionName: "orders",
+          mode: "record",
+          titleField: "code",
+          steps: [{ id: "pm", title: "PM", agreement: "all", matrixRoles: ["projectManager"] }],
+          matrix: { ...matrix, ...m },
+        },
+      });
+    expect((await save({ participationField: "participation" })).status).toBe(400);
+    expect((await save({ participationField: "nope", initiatorValue: "x" })).status).toBe(422);
   });
 
   it("refuses rather than decide on a partial matrix", async () => {

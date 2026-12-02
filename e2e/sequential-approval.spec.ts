@@ -50,7 +50,6 @@ test("an administrator sets up a step whose reviewers decide in turn", async ({ 
   await choose(drawer, page, "Collection", "Sequence docs (e2e_seq_docs)");
   await choose(drawer, page, "Title field", "Code (code)");
   await drawer.getByRole("button", { name: "Next" }).click();
-  await drawer.getByRole("button", { name: "Next" }).click();
 
   const step = drawer.locator(".ant-card").filter({ has: page.getByLabel("Step title") });
   await step.getByLabel("Step title").fill("Review");

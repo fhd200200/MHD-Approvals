@@ -1,5 +1,8 @@
 import type { RequestStatus } from "../api";
 
+/** How long a loaded status serves the cells of a table (they render together). */
+export const STATUS_CACHE_MS = 5000;
+
 export interface StatusEntry {
   requestId: number;
   status: RequestStatus;
@@ -13,29 +16,32 @@ type Fetch = (
 /**
  * Collects the status lookups made while a table renders and sends them as one
  * `statuses` call per collection (at most `chunk` keys each). Results are cached
- * until `clear()`; a failed call resolves its keys to null.
+ * for a few seconds or until `clear()`, so that a table loaded later shows decisions
+ * others made in the meantime; a failed call resolves its keys to null.
  */
 export class StatusBatcher {
-  private cache = new Map<string, Promise<StatusEntry | null>>();
+  private cache = new Map<string, { promise: Promise<StatusEntry | null>; at: number }>();
   private queue = new Map<string, Map<string, (entry: StatusEntry | null) => void>>();
   private scheduled = false;
 
   constructor(
     private readonly fetch: Fetch,
     private readonly chunk = 200,
+    private readonly ttlMs = STATUS_CACHE_MS,
+    private readonly now: () => number = Date.now,
   ) {}
 
   get(collectionName: string, sourceKey: string | number): Promise<StatusEntry | null> {
     const key = String(sourceKey);
     const id = `${collectionName}\u0000${key}`;
     const cached = this.cache.get(id);
-    if (cached) return cached;
+    if (cached && this.now() - cached.at < this.ttlMs) return cached.promise;
     const promise = new Promise<StatusEntry | null>((resolve) => {
       let keys = this.queue.get(collectionName);
       if (!keys) this.queue.set(collectionName, (keys = new Map()));
       keys.set(key, resolve);
     });
-    this.cache.set(id, promise);
+    this.cache.set(id, { promise, at: this.now() });
     this.schedule();
     return promise;
   }

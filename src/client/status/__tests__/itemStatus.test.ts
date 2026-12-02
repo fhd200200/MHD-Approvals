@@ -59,6 +59,26 @@ describe("RequestCache", () => {
     expect(eligibility).toHaveBeenCalledTimes(2);
   });
 
+  it("loads again after a few seconds, so that others' decisions show", async () => {
+    let now = 1000;
+    let status = "pending";
+    const get = vi.fn(async (id: number) =>
+      detail({ id, items: [{ key: "1", status }] } as Partial<RequestDetail>),
+    );
+    const cache = new RequestCache({ get } as unknown as ApprovalsApi, 5000, () => now);
+    const show = async () => itemStatusOf(await cache.get({ requestId: 5 }), "lines", 1)?.text;
+    expect(await show()).toBe("Pending");
+    // Another reviewer approves; the same table still shows its first answer.
+    status = "approved";
+    now += 4999;
+    expect(await show()).toBe("Pending");
+    expect(get).toHaveBeenCalledTimes(1);
+    // The record is opened again later: loaded afresh.
+    now += 1;
+    expect(await show()).toBe("Approved");
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it("resolves to null without a target, a request or access", async () => {
     const cache = new RequestCache({
       get: vi.fn(async () => {

@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+
+- The "Item status" and "Approval status" columns could show an old status after someone else decided: a record approved by another reviewer kept its items "Pending" until the browser page was reloaded. Each table now loads the statuses again when it is opened (they are kept for a few seconds only, so that the cells of one table still share one call).
+
 ## [1.0.0-beta.7] - 2026-12-02
 
 ### Changed

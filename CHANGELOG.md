@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.7] - 2026-12-02
+
 ### Changed
 
 - Approval matrix without roles: the matrix no longer has a "Role field", and a step set to "From the approval matrix" no longer chooses roles. The step takes every approver row of the record (same document type, active, matching fields such as Project; initiator rows excepted), in the order field's order. A person's role belongs to their user, not to the matrix, so it is not copied there. Only one step of a process can take its reviewers from the matrix, because two would get the same people.

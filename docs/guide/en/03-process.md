@@ -1,0 +1,95 @@
+# 3. Set up an approval process
+
+[← Contents](README.md)
+
+Open **Settings → MHD Approvals** and click **Add process**. The editor has 4 pages: **Source**, **Initiators and steps**, **Notifications**, **Review**. Move between them with **Next** and **Back**.
+
+## Page 1: Source
+
+![Source page](../images/01-editor-source.png)
+
+1. **Title:** the name of the process, such as "Approval of local purchase orders". You can also write a **Description** under it.
+2. **Collection:** the collection whose records are sent for approval (here: local purchase orders).
+3. **Mode:**
+   - **Whole record:** one decision on the whole record, such as approving a supplier or a contract.
+   - **Line items:** each item is approved or rejected on its own, and the request can finish as **Partially approved**.
+4. **Items field** (if you chose Line items): the one-to-many field that holds the items.
+5. **Title field:** shown as the title of the request in lists (here: the purchase order number).
+
+> After the process has requests, the collection and the mode cannot be changed.
+
+## Page 2: Initiators and steps
+
+This page has 3 parts: **Approval matrix** (optional), **Who can submit**, and **Steps**.
+
+### Approval matrix
+
+![Approval matrix in the editor](../images/02-editor-matrix.png)
+
+If you have a table that says who approves in each project, turn it on here (1). The full details are on the [Approval matrix page](04-approval-matrix.md). In short:
+
+2. **Table:** your approval matrix table.
+3. **Document type field** and **Document type of this process:** so that the process takes only the LPO rows.
+4. **Add match:** a row must match the request on these fields, such as **Project = Project**. You can add more than one match (for example the company too).
+5. **User field**, **Role field** and **Active field:** the columns that hold the person, their role, and whether the row is active.
+6. **Order field:** the order column (Approval Order). It sets the order for the "In order, one after another" rule.
+
+### Who can submit
+
+![Who can submit](../images/03-editor-initiators.png)
+
+- **With an approval matrix:**
+  1. **Participation field:** choose the participation column (Participation).
+  2. **Value for initiators:** choose the value that means initiator (Initiator).
+  - Then only the people in these rows **for the record's project** can submit it, and any one of them is enough. These rows **never review**.
+  - If a project has no initiator row, **nobody** can submit its records, and a clear message appears.
+- **Without an approval matrix** (or if you leave the Participation field empty): choose **Users** and/or **Roles**. If you leave them empty, anyone who can view the record can submit it.
+
+### Steps
+
+![Step setup](../images/04-editor-step.png)
+
+For each step:
+
+1. **Step title:** shown on the request page and in the timeline.
+2. **Agreement:** **All reviewers must approve**, **One approval is enough**, or **In order, one after another** ([the difference](02-concepts.md#agreement-rules-in-a-step)).
+3. **Reviewers:** where they come from:
+   - **Specific users:** you choose them by name. With the "In order, one after another" rule, **Order of the users** appears under them, with ▲▼ arrows to change the order.
+   - **A user field on the record:** such as "department manager" on the record itself.
+   - **Both.**
+   - **From the approval matrix:** by role.
+4. **Roles in the matrix** (if the reviewers come from the matrix): the users of the matching rows who have one of these roles are the reviewers of the step.
+
+Also:
+
+- **If no reviewer is found:** **Refuse the submission** (the default), or **Skip this step**. Skipping is useful for a role that exists in some projects and not in others.
+- **Conditions:** the step runs only if all its conditions are met, such as "Total at least 100,000". With no conditions, it always runs.
+- **Add step:** for more than one step. The request goes through them in order.
+
+> **In order, or separate steps?** If the order is the same in every project, you can make one step for each role. But if the order or the number of approvers differs from project to project, make **one step with "In order, one after another"** and let the approval matrix control everything.
+
+## Page 3: Notifications and options
+
+![Notifications and options](../images/05-editor-options.png)
+
+1. **Notification channel:** the channel used to send "request waiting for your approval" to the reviewer, and the result to the submitter. Without a channel, nobody gets a notification.
+2. **Request number format:** such as `LPO-{YYYY}-{seq:4}` (gives `LPO-2026-0001`). Under it you see the first number that will be used.
+   - `{seq}` is the sequence, and `{seq:4}` means 4 digits.
+   - `{YYYY}` is the year, `{YY}` is the last two digits of the year, and `{MM}` is the month. If the format has a year or a month, the sequence starts again each year or each month.
+   - If you leave it empty, requests are numbered `#1`, `#2`…
+
+On the same page:
+
+- **Keep the record locked after approval.**
+- **Design the request page:** instead of the built-in page, you design the request page with the UI editor ([details](05-pages.md#request-page)).
+- **Enable the process.**
+
+## Page 4: Review
+
+![Review](../images/06-editor-review.png)
+
+A summary of all the settings before saving. Click **Save**, and the process appears in the list:
+
+![List of processes](../images/07-processes.png)
+
+From the list you can **Edit** the process, or disable it without deleting it. A process that has requests cannot be deleted, but you can disable it.

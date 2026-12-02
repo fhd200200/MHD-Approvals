@@ -23,7 +23,11 @@ The fix: add the row, or set the step to **Skip this step** if this role does no
 
 ### "No approval step applies to this record." when submitting
 
-None of the process's steps has its conditions met by this record: for example, every step has a condition on the total, and the record is below all of them. Add a step without conditions, or check the conditions. A process never approves a record automatically without reviewers.
+None of the process's steps has its conditions met by this record: for example, every step has a condition on the total, and the record is below all of them. Add a step without conditions, or check the conditions.
+
+The same message appears when every step whose conditions match is set to **Skip this step** and none of them finds a reviewer (for example, the project has no rows with those roles in the approval matrix). Then check the reviewers of those steps.
+
+A process never approves a record automatically without reviewers.
 
 ### The request does not show in "Waiting for me"
 

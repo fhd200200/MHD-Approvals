@@ -96,7 +96,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step conditions: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `empty`, `notEmpty`. A step applies when all its conditions match.
 - Steps and reviewers are frozen on each request at submission.
 - `numberFormat`: request numbers, e.g. `"LPO-{YYYY}-{seq:5}"` → `LPO-2026-00001`. Tokens: `{seq}` or `{seq:N}` (required, once; zero-padded to N digits), `{YYYY}`, `{YY}`, `{MM}`. The sequence is per process and restarts when the period the format shows changes (yearly with a year token, monthly with a month token). It is taken under a row lock in the submission's transaction, so numbers are consecutive and a failed submission does not use one. A resubmitted request keeps the number of the request it replaces. Without a format, requests have no number. Notifications and the workflow trigger (`request.number`) use it.
-- `matrix` (optional): an **approval matrix**, a business collection that lists who reviews what, e.g. per project and role:
+- `matrix` (optional): an **approval matrix**, a business collection that lists who reviews what, e.g. per project:
 
   ```json
   {
@@ -105,7 +105,6 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
     "typeValue": "LPO",
     "matches": [{ "matrixField": "project", "recordField": "project" }],
     "userField": "user",
-    "roleField": "roles",
     "activeField": "isActive",
     "orderField": "approvalOrder",
     "participationField": "participation",
@@ -113,7 +112,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
   }
   ```
 
-  A step with `matrixRoles` (role values: NocoBase role names when the role field points to roles, otherwise the field's values) takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key), and hold one of those roles; in `orderField` order. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`).
+  A step with `"fromMatrix": true` takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key), and not initiator rows; in `orderField` order. At most one step of a process may take its reviewers from the matrix (`INVALID_INPUT`): two would get the same people. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`). Processes saved before 1.0.0-beta.7, whose steps chose rows by role (`matrixRoles`, with the matrix's `roleField`), are read as `fromMatrix` steps without the role, by every action including `getProcess` and `listProcesses`; a save stores the new shape.
 
   Initiators from the matrix (`participationField` and `initiatorValue`, both or neither): the rows that concern the record (same document type, active, matching fields) whose participation field equals `initiatorValue` list who may submit it, by their user field; any of them may. A record without such a row cannot be submitted (`NOT_ELIGIBLE`). The process's fixed `initiators` are then not used, and these rows never review (only rows with another or no participation value do). `eligibility` checks this per record.
 

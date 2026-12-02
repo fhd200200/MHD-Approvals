@@ -23,7 +23,6 @@ const EN: Record<string, string> = {
   "أمر الشراء يمر على مهندس الموقع ثم التكاليف ثم مدير المشروع.":
     "Purchase orders go to the site engineer, then cost control, then the project manager.",
   "أميرة الجمال": "Amira El-Gamal",
-  "أمين مخزن": "Store Keeper",
   "أوامر الشراء": "Purchase orders",
   "أوامر الشراء المحلية": "Local purchase orders",
   "أوامر الشراء المحلية (lpo)": "Local purchase orders (lpo)",
@@ -41,8 +40,6 @@ const EN: Record<string, string> = {
   البنود: "Items",
   "البنود (items)": "Items (items)",
   التالي: "Next",
-  الدور: "Role",
-  "الدور (role)": "Role (role)",
   الصنف: "Item name",
   "الكميات مطابقة للمقايسة": "Quantities match the bill of quantities",
   الكمية: "Qty",
@@ -76,9 +73,7 @@ const EN: Record<string, string> = {
   طلباتي: "Submitted by me",
   "قيد المراجعة": "In review",
   "متوفر في مخزن الموقع": "Available in the site store",
-  "مدير المشروع": "Project Manager",
   "مدينتي - المرحلة الثانية": "Madinaty - Phase 2",
-  "مراقب التكاليف": "Cost Control",
   مرفوض: "Rejected",
   "مصطفى الخولي": "Mostafa El-Kholy",
   "مطلوب للصبّة القادمة يوم الأحد": "Needed for Sunday's concrete pour",
@@ -88,7 +83,6 @@ const EN: Record<string, string> = {
   "مقاول باطن": "Subcontractor",
   "مقدّم طلب": "Initiator",
   "من جدول الاعتمادات": "From the approval matrix",
-  "مهندس موقع": "Site Engineer",
   موظف: "Staff",
   "نور حسن": "Nour Hassan",
   "نوع المستند": "Approval Type",
@@ -206,14 +200,6 @@ test.beforeAll(async ({ request }) => {
     allowNewMenu: true,
     strategy: { actions: ["view", "create", "update", "destroy"] },
   });
-  for (const [name, title] of [
-    ["store_keeper", t("أمين مخزن")],
-    ["site_engineer", t("مهندس موقع")],
-    ["cost_control", t("مراقب التكاليف")],
-    ["project_manager", t("مدير المشروع")],
-  ]) {
-    await admin("roles:create", { name, title, strategy: { actions: ["view"] } });
-  }
   const ids: Record<string, number> = {};
   for (const [key, u] of Object.entries(USERS)) {
     ids[key] = (await admin<{ id: number }>("users:create", { ...u, password: PASSWORD })).id;
@@ -317,15 +303,6 @@ test.beforeAll(async ({ request }) => {
         uiSchema: { title: t("المستخدم"), "x-component": "AssociationField" },
       },
       {
-        name: "role",
-        type: "belongsTo",
-        target: "roles",
-        foreignKey: "roleName",
-        targetKey: "name",
-        interface: "m2o",
-        uiSchema: { title: t("الدور"), "x-component": "AssociationField" },
-      },
-      {
         name: "is_active",
         type: "boolean",
         interface: "checkbox",
@@ -333,21 +310,20 @@ test.beforeAll(async ({ request }) => {
       },
     ],
   });
-  const row = (user: string, roleName: string, participation: string, order: number | null) =>
+  const row = (user: string, participation: string, order: number | null) =>
     admin("approval_matrix:create", {
       approval_order: order,
       approval_type: "LPO",
       participation,
       projectId: project,
       userId: ids[user],
-      roleName,
       is_active: true,
     });
-  await row("iman", "store_keeper", "Initiator", null);
-  await row("nour", "store_keeper", "Initiator", null);
-  await row("mostafa", "site_engineer", "Approver", 1);
-  await row("amira", "cost_control", "Approver", 2);
-  await row("ahmed", "project_manager", "Approver", 3);
+  await row("iman", "Initiator", null);
+  await row("nour", "Initiator", null);
+  await row("mostafa", "Approver", 1);
+  await row("amira", "Approver", 2);
+  await row("ahmed", "Approver", 3);
 
   await admin("lpo:create", {
     code: "LPO-0451",
@@ -402,7 +378,6 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
   await pick(page, "matrix_matches_0_matrixField", t("المشروع (project)"));
   await pick(page, "matrix_matches_0_recordField", t("المشروع (project)"));
   await pick(page, "matrix_userField", t("المستخدم (user)"));
-  await pick(page, "matrix_roleField", t("الدور (role)"));
   await pick(page, "matrix_activeField", t("مفعّل (is_active)"));
   await pick(page, "matrix_orderField", t("ترتيب الاعتماد (approval_order)"));
   await card.scrollIntoViewIfNeeded();
@@ -430,15 +405,12 @@ test("the administrator sets up the LPO process", async ({ browser }) => {
   await step.locator("#steps_0_title").fill(t("اعتماد المشروع"));
   await step.getByText(t("بالترتيب، واحد بعد الآخر"), { exact: true }).click();
   await step.getByText(t("من جدول الاعتمادات"), { exact: true }).click();
-  for (const role of [t("مهندس موقع"), t("مراقب التكاليف"), t("مدير المشروع")]) {
-    await pick(page, "steps_0_matrixRoles", role);
-  }
   await step.scrollIntoViewIfNeeded();
   await shot(page, "04-editor-step", [
     step.locator("#steps_0_title"),
     step.locator("#steps_0_agreement"),
     step.locator("#steps_0_reviewerSource"),
-    step.locator(".ant-select:has(#steps_0_matrixRoles)"),
+    step.getByTestId("mhd-step-matrix-note"),
   ]);
   await drawer.getByRole("button", { name: t("التالي") }).click();
 

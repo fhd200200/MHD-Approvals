@@ -2,7 +2,7 @@
 
 The **MHD Approvals** plugin adds approval processes to NocoBase 2.x. It works for a purchase order, a payment certificate, a subcontractor, or any other record that is sent for approval. The record goes to reviewers in steps, and it stays locked until the request is finished.
 
-This guide uses a real example: **approving local purchase orders (LPO)** for each project. The store keeper submits the request. Then the site engineer, the cost controller and the project manager approve it, one after another. All names and roles come from the **Approval matrix**.
+This guide uses a real example: **approving local purchase orders (LPO)** for each project. The store keeper submits the request. Then the site engineer, the cost controller and the project manager approve it, one after another. All names and the order come from the **Approval matrix**.
 
 ## Contents
 

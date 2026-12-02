@@ -3,8 +3,8 @@ import { ADMIN, call, callError, choose, docShot, login, PASSWORD, signIn } from
 
 /**
  * Reviewers from an approval matrix set up in the process editor: one process for
- * every project, each step taking its reviewers from the matrix by role, and a step
- * skipped on a project that has nobody for it. Runs on its own data.
+ * every project, its step taking the project's approvers from the matrix in their
+ * order. Runs on its own data.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -17,12 +17,11 @@ const ui = (title: string) => ({ title, type: "string", "x-component": "Input" }
 test.beforeAll(async ({ request }) => {
   adminToken = await signIn(request, ADMIN.account, ADMIN.password);
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
-  for (const [name, title] of [
-    ["e2e_pm", "Project Manager"],
-    ["e2e_cm", "Cost Control Manager"],
-  ]) {
-    await admin("roles:create", { name, title, strategy: { actions: ["view"] } });
-  }
+  await admin("roles:create", {
+    name: "e2e_pm",
+    title: "Project Manager",
+    strategy: { actions: ["view"] },
+  });
   for (const u of ["mx_ahmed", "mx_amira", "mx_sami", "mx_iman", "mx_nour"]) {
     users[u] = (
       await admin<{ id: number }>("users:create", {
@@ -102,15 +101,6 @@ test.beforeAll(async ({ request }) => {
         interface: "m2o",
         uiSchema: { title: "User", "x-component": "AssociationField" },
       },
-      {
-        name: "roles",
-        type: "belongsTo",
-        target: "roles",
-        foreignKey: "roleName",
-        targetKey: "name",
-        interface: "m2o",
-        uiSchema: { title: "Roles", "x-component": "AssociationField" },
-      },
     ],
   });
   await admin("collections:create", {
@@ -124,27 +114,27 @@ test.beforeAll(async ({ request }) => {
   const row = (
     project: string,
     user: string,
-    roleName: string,
+    order: number | null,
     type = "LPO",
     participation = "approver",
   ) =>
     admin("e2e_matrix:create", {
       participation,
       approval_type: type,
-      approval_order: 1,
+      approval_order: order,
       is_active: true,
       projectId: projects[project],
       userId: users[user],
-      roleName,
     });
-  await row("Tower A", "mx_ahmed", "e2e_pm");
-  await row("Tower A", "mx_amira", "e2e_cm");
-  await row("Tower A", "mx_sami", "e2e_pm", "SUB"); // another document type
-  await row("Villa B", "mx_sami", "e2e_pm"); // no cost control manager on Villa B
+  // Tower A: the cost control manager (order 2) after the project manager (order 1).
+  await row("Tower A", "mx_amira", 2);
+  await row("Tower A", "mx_ahmed", 1);
+  await row("Tower A", "mx_sami", 1, "SUB"); // another document type
+  await row("Villa B", "mx_sami", 1);
   // Who may submit: two store keepers on Tower A (either one), one on Villa B.
-  await row("Tower A", "mx_iman", "e2e_pm", "LPO", "initiator");
-  await row("Tower A", "mx_nour", "e2e_cm", "LPO", "initiator");
-  await row("Villa B", "mx_iman", "e2e_pm", "LPO", "initiator");
+  await row("Tower A", "mx_iman", null, "LPO", "initiator");
+  await row("Tower A", "mx_nour", null, "LPO", "initiator");
+  await row("Villa B", "mx_iman", null, "LPO", "initiator");
 });
 
 test("an administrator sets up a process with an approval matrix", async ({ page }) => {
@@ -178,7 +168,6 @@ test("an administrator sets up a process with an approval matrix", async ({ page
     await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   }
   await choose(card, page, "User field", "User (user)");
-  await choose(card, page, "Role field", "Roles (roles)");
   await choose(card, page, "Active field", "Is Active (is_active)");
   await choose(card, page, "Order field", "Approval Order (approval_order)");
 
@@ -192,28 +181,33 @@ test("an administrator sets up a process with an approval matrix", async ({ page
   await choose(initiators, page, "Value for initiators", "Initiator");
   await expect(initiators.getByLabel("Users", { exact: true })).toHaveCount(0);
 
-  // Two steps: the project manager, then the cost control manager (skipped if none).
+  // One step: the project's approvers from the matrix, one after another.
   const steps = drawer.locator(".ant-card").filter({ has: page.getByLabel("Step title") });
-  const setUp = async (index: number, title: string, role: string, skip: boolean) => {
-    const step = steps.nth(index);
-    await step.getByLabel("Step title").fill(title);
-    await step.getByText("From the approval matrix", { exact: true }).click();
-    await choose(step, page, "Roles in the matrix", role);
-    if (skip) await step.getByText("Skip this step", { exact: true }).click();
-  };
-  await setUp(0, "Project manager", "Project Manager", false);
+  const first = steps.nth(0);
+  await first.getByLabel("Step title").fill("Project approval");
+  await first.getByText("In order, one after another", { exact: true }).click();
+  await first.getByText("From the approval matrix", { exact: true }).click();
+  await expect(first.getByTestId("mhd-step-matrix-note")).toBeVisible();
+  // A second step from the matrix would get the same people: refused.
   await drawer.getByRole("button", { name: "Add step" }).click();
-  await setUp(1, "Cost control", "Cost Control Manager", true);
+  const second = steps.nth(1);
+  await second.getByLabel("Step title").fill("Again");
+  await second.getByText("From the approval matrix", { exact: true }).click();
+  await drawer.getByRole("button", { name: "Next" }).click();
+  await expect(drawer).toContainText(
+    "Only one step can take its reviewers from the approval matrix.",
+  );
+  await second.getByRole("button", { name: "Delete" }).click();
   await docShot(page, "process-matrix");
   await drawer.getByRole("button", { name: "Next" }).click();
   await drawer.getByRole("button", { name: "Next" }).click();
-  await expect(drawer).toContainText("Approval matrix: Cost Control Manager");
+  await expect(drawer).toContainText("In order, one after another — Approval matrix");
   await expect(drawer).toContainText("Approval matrix: participation = Initiator");
   await page.getByTestId("mhd-save-process").click();
   await expect(page.locator(".ant-table-tbody")).toContainText("LPO by project");
 });
 
-test("each request goes to its project's people, skipping a missing role", async ({ request }) => {
+test("each request goes to its project's approvers, in their order", async ({ request }) => {
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
   const process = (
     await admin<Array<{ id: number; title: string }>>("mhdApprovals:listProcesses")
@@ -239,10 +233,9 @@ test("each request goes to its project's people, skipping a missing role", async
   };
   // Either store keeper of Tower A submits; an initiator row never reviews.
   expect(await reviewers("Tower A", "mx_nour")).toEqual([
-    ["Project manager", [users.mx_ahmed]],
-    ["Cost control", [users.mx_amira]],
+    ["Project approval", [users.mx_ahmed, users.mx_amira]],
   ]);
-  expect(await reviewers("Villa B", "mx_iman")).toEqual([["Project manager", [users.mx_sami]]]);
+  expect(await reviewers("Villa B", "mx_iman")).toEqual([["Project approval", [users.mx_sami]]]);
 
   // Someone the matrix does not list as an initiator cannot submit, not even an admin.
   const other = await document("Tower A");

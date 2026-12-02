@@ -32,8 +32,8 @@ export interface StepDefinition {
   reviewerField?: string;
   /** Every condition must match for the step to apply. Empty = always applies. */
   conditions?: StepCondition[];
-  /** Reviewers from the process's approval matrix: rows with one of these roles. */
-  matrixRoles?: string[];
+  /** Reviewers from the process's approval matrix: its approver rows for the record. */
+  fromMatrix?: boolean;
   /** When no reviewer is found: refuse the submission (default) or skip the step. */
   whenEmpty?: "fail" | "skip";
 }

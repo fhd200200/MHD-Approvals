@@ -36,11 +36,10 @@ export interface ProcessRow {
   revision: number;
 }
 
-/** Where a process finds reviewers by role: a collection listing who reviews what. */
+/** Where a process finds its reviewers: a collection listing who reviews what. */
 export interface ProcessMatrix {
   collectionName: string;
   userField: string;
-  roleField: string;
   /** Rows of this document type only (e.g. Approval Type = "LPO"). */
   typeField?: string;
   typeValue?: string | number;
@@ -63,7 +62,8 @@ export interface StepRow {
   reviewerIds?: Array<string | number>;
   reviewerField?: string;
   conditions?: Array<{ field: string; operator: string; value?: unknown }>;
-  matrixRoles?: string[];
+  /** Reviewers from the approval matrix: its approver rows for the record. */
+  fromMatrix?: boolean;
   whenEmpty?: "fail" | "skip";
 }
 

@@ -3,7 +3,7 @@ import { call, createWorld, idOf, type World } from "./helpers";
 
 /**
  * Reviewers from an approval matrix, laid out like a real one: per project and
- * document type, a user and their NocoBase role, an "active" flag and an order.
+ * document type, a user, an "active" flag and an order.
  */
 let w: World;
 let projectA: number;
@@ -14,7 +14,6 @@ let processId: number;
 const matrix = {
   collectionName: "approvalMatrix",
   userField: "user",
-  roleField: "role",
   typeField: "approvalType",
   typeValue: "LPO",
   matches: [{ matrixField: "project", recordField: "project" }],
@@ -22,17 +21,7 @@ const matrix = {
   orderField: "approvalOrder",
 };
 
-const steps = [
-  { id: "pm", title: "Project manager", agreement: "all", matrixRoles: ["projectManager"] },
-  {
-    id: "cm",
-    title: "Cost manager",
-    agreement: "all",
-    matrixRoles: ["costManager"],
-    whenEmpty: "skip",
-  },
-  { id: "ce", title: "Cost engineer", agreement: "all", matrixRoles: ["costEngineer"] },
-];
+const steps = [{ id: "m", title: "Approvers", agreement: "all", fromMatrix: true }];
 
 beforeAll(async () => {
   w = await createWorld();
@@ -78,21 +67,10 @@ beforeAll(async () => {
           foreignKey: "userId",
           interface: "m2o",
         },
-        {
-          name: "role",
-          type: "belongsTo",
-          target: "roles",
-          foreignKey: "roleName",
-          targetKey: "name",
-          interface: "m2o",
-        },
       ],
     },
     context: {},
   });
-  for (const name of ["projectManager", "costManager", "costEngineer"]) {
-    await db.getRepository("roles").create({ values: { name, title: name } });
-  }
   const projects = db.getRepository("projects");
   projectA = (await projects.create({ values: { name: "Tower A" } })).get("id") as number;
   projectB = (await projects.create({ values: { name: "Villa B" } })).get("id") as number;
@@ -102,12 +80,10 @@ beforeAll(async () => {
   const row = (
     projectId: number,
     user: keyof World["users"],
-    roleName: string,
     extra: Record<string, unknown> = {},
   ) => ({
     projectId,
     userId: id(user),
-    roleName,
     approvalType: "LPO",
     approvalOrder: 1,
     isActive: true,
@@ -115,17 +91,14 @@ beforeAll(async () => {
   });
   await db.getRepository("approvalMatrix").createMany({
     records: [
-      row(projectA, "manager", "projectManager"),
-      row(projectA, "fin1", "costManager"),
-      // Two cost engineers: the matrix's order, not the insertion order, comes first.
-      row(projectA, "fin2", "costEngineer", { approvalOrder: 2 }),
-      row(projectA, "bob", "costEngineer", { approvalOrder: 1 }),
+      row(projectA, "manager"),
+      // The matrix's order, not the insertion order, comes first.
+      row(projectA, "fin2", { approvalOrder: 2 }),
+      row(projectA, "fin1"),
       // Inactive, and another document type: never used.
-      row(projectA, "carol", "costEngineer", { isActive: false }),
-      row(projectA, "alice", "projectManager", { approvalType: "SUB" }),
-      // Project B has no cost manager.
-      row(projectB, "manager", "projectManager"),
-      row(projectB, "fin2", "costEngineer"),
+      row(projectA, "carol", { isActive: false }),
+      row(projectA, "alice", { approvalType: "SUB" }),
+      row(projectB, "bob"),
     ],
   });
 
@@ -165,22 +138,45 @@ async function stepsOf(requestId: number) {
 }
 
 describe("approval matrix", () => {
-  it("finds the reviewers of the record's project, by role, type, activity and order", async () => {
+  it("finds the reviewers of the record's project, by type, activity and order", async () => {
     const res = await submit(projectA);
     expect(res.status, JSON.stringify(res.error)).toBe(200);
     expect(await stepsOf((res.data as { id: number }).id)).toEqual([
-      ["pm", [idOf(w.users.manager)]],
-      ["cm", [idOf(w.users.fin1)]],
-      ["ce", [idOf(w.users.bob), idOf(w.users.fin2)]],
+      ["m", [idOf(w.users.manager), idOf(w.users.fin1), idOf(w.users.fin2)]],
     ]);
+    const other = await submit(projectB);
+    expect(other.status, JSON.stringify(other.error)).toBe(200);
+    expect(await stepsOf((other.data as { id: number }).id)).toEqual([["m", [idOf(w.users.bob)]]]);
   });
 
-  it("skips a step set to be skipped when the project has nobody for it", async () => {
-    const res = await submit(projectB);
+  it("skips the matrix step when set to and the project has nobody", async () => {
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "LPO, matrix optional",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [
+          { ...steps[0], whenEmpty: "skip" },
+          { id: "fixed", title: "Manager", agreement: "all", reviewerIds: [idOf(w.users.manager)] },
+        ],
+        matrix,
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-skip", total: 1, projectId: projectC },
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
     expect(res.status, JSON.stringify(res.error)).toBe(200);
     expect(await stepsOf((res.data as { id: number }).id)).toEqual([
-      ["pm", [idOf(w.users.manager)]],
-      ["ce", [idOf(w.users.fin2)]],
+      ["fixed", [idOf(w.users.manager)]],
     ]);
   });
 
@@ -201,14 +197,12 @@ describe("approval matrix", () => {
     const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
     const row = (
       user: keyof World["users"],
-      roleName: string,
       approvalOrder: number | null,
       stage: string | null,
     ) => ({
       projectId: projectD,
       stage,
       userId: id(user),
-      roleName,
       approvalType: "SEQ",
       approvalOrder,
       isActive: true,
@@ -216,10 +210,10 @@ describe("approval matrix", () => {
     await db.getRepository("approvalMatrix").createMany({
       records: [
         // Rows without an order come last; equal orders share a turn.
-        row("carol", "costEngineer", null, null),
-        row("fin2", "costEngineer", 3, "b-review"),
-        row("manager", "projectManager", 1, "c-final"),
-        row("fin1", "costManager", 3, "a-start"),
+        row("carol", null, null),
+        row("fin2", 3, "b-review"),
+        row("manager", 1, "c-final"),
+        row("fin1", 3, "a-start"),
       ],
     });
     const root = await w.as("root");
@@ -229,14 +223,7 @@ describe("approval matrix", () => {
         collectionName: "orders",
         mode: "record",
         titleField: "code",
-        steps: [
-          {
-            id: "seq",
-            title: "In turn",
-            agreement: "sequence",
-            matrixRoles: ["projectManager", "costManager", "costEngineer"],
-          },
-        ],
+        steps: [{ id: "seq", title: "In turn", agreement: "sequence", fromMatrix: true }],
         matrix: { ...matrix, typeValue: "SEQ" },
         lockAfterApproval: false,
       },
@@ -302,14 +289,7 @@ describe("approval matrix", () => {
         collectionName: "orders",
         mode: "record",
         titleField: "code",
-        steps: [
-          {
-            id: "seq",
-            title: "In turn",
-            agreement: "sequence",
-            matrixRoles: ["projectManager", "costManager", "costEngineer"],
-          },
-        ],
+        steps: [{ id: "seq", title: "In turn", agreement: "sequence", fromMatrix: true }],
         matrix: { ...matrix, typeValue: "SEQ", orderField: "stage" },
         lockAfterApproval: false,
       },
@@ -341,13 +321,11 @@ describe("approval matrix", () => {
     const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
     const row = (
       user: keyof World["users"],
-      roleName: string,
       participation: string | null,
       projectId = projectE,
     ) => ({
       projectId,
       userId: id(user),
-      roleName,
       approvalType: "INI",
       approvalOrder: 1,
       isActive: true,
@@ -355,15 +333,14 @@ describe("approval matrix", () => {
     });
     await db.getRepository("approvalMatrix").createMany({
       records: [
-        // Two initiators (e.g. two store keepers). Alice also holds the reviewing role:
-        // an initiator row never reviews.
-        row("alice", "projectManager", "Initiator"),
-        row("bob", "costEngineer", "Initiator"),
-        row("manager", "projectManager", "Approver"),
+        // Two initiators (e.g. two store keepers): an initiator row never reviews.
+        row("alice", "Initiator"),
+        row("bob", "Initiator"),
+        row("manager", "Approver"),
         // An empty participation is an approver too.
-        row("fin2", "projectManager", null),
+        row("fin2", null),
         // Project A has approvers but no initiator.
-        row("manager", "projectManager", "Approver", projectA),
+        row("manager", "Approver", projectA),
       ],
     });
     const root = await w.as("root");
@@ -375,7 +352,7 @@ describe("approval matrix", () => {
         titleField: "code",
         // Fixed initiators no longer apply once the matrix lists them.
         initiators: { userIds: [id("fin1")], roleNames: [] },
-        steps: [{ id: "pm", title: "PM", agreement: "all", matrixRoles: ["projectManager"] }],
+        steps: [{ id: "pm", title: "PM", agreement: "all", fromMatrix: true }],
         matrix: {
           ...matrix,
           typeValue: "INI",
@@ -468,7 +445,7 @@ describe("approval matrix", () => {
           collectionName: "orders",
           mode: "record",
           titleField: "code",
-          steps: [{ id: "pm", title: "PM", agreement: "all", matrixRoles: ["projectManager"] }],
+          steps: [{ id: "pm", title: "PM", agreement: "all", fromMatrix: true }],
           matrix: { ...matrix, ...m },
         },
       });
@@ -482,7 +459,6 @@ describe("approval matrix", () => {
       records: Array.from({ length: 1001 }, () => ({
         projectId: projectA,
         userId: managerId,
-        roleName: "projectManager",
         approvalType: "BULK",
         approvalOrder: 1,
         isActive: true,
@@ -525,7 +501,11 @@ describe("approval matrix", () => {
           ...values,
         },
       });
-    expect((await save({})).status).toBe(400); // roles without a matrix
+    expect((await save({})).status).toBe(400); // the matrix step without a matrix
+    // Two matrix steps would get the same reviewers.
+    const twice = await save({ matrix, steps: [steps[0], { ...steps[0], id: "m2" }] });
+    expect(twice.status).toBe(400);
+    expect(twice.error?.message).toMatch(/Only one step/);
     // Fields that do not fit are refused with the metadata check (422).
     expect((await save({ matrix: { ...matrix, userField: "project" } })).status).toBe(422);
     expect((await save({ matrix: { ...matrix, activeField: "approvalType" } })).status).toBe(422);
@@ -537,5 +517,38 @@ describe("approval matrix", () => {
       ).status,
     ).toBe(422);
     expect((await save({ matrix: { ...matrix, typeValue: undefined } })).status).toBe(400);
+  });
+  it("reads a process saved with roles (before 1.0.0-beta.7) as one without", async () => {
+    const legacy = await w.app.db.getRepository("mhdApprovalProcesses").create({
+      values: {
+        title: "Saved with roles",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        initiators: { userIds: [], roleNames: [] },
+        steps: [{ id: "pm", title: "PM", agreement: "all", matrixRoles: ["projectManager"] }],
+        matrix: { ...matrix, roleField: "role" },
+        lockAfterApproval: false,
+      },
+    });
+    const id = legacy.get("id") as number;
+    const root = await w.as("root");
+    const shown = (await call(root, "getProcess", { id })).data as {
+      steps: Array<Record<string, unknown>>;
+      matrix: Record<string, unknown>;
+    };
+    expect(shown.steps[0]).toEqual({ id: "pm", title: "PM", agreement: "all", fromMatrix: true });
+    expect(shown.matrix).not.toHaveProperty("roleField");
+
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-legacy", total: 1, projectId: projectB },
+    });
+    const res = await call(alice, "submit", {
+      processId: id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await stepsOf((res.data as { id: number }).id)).toEqual([["pm", [idOf(w.users.bob)]]]);
   });
 });

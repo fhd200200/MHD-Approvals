@@ -215,7 +215,6 @@ describe("approval matrix in the form", () => {
     matrix: {
       collectionName: "approvalMatrix",
       userField: "user",
-      roleField: "roles",
       typeField: "approvalType",
       typeValue: "LPO",
       matches: [{ matrixField: "project", recordField: "project" }],
@@ -228,7 +227,7 @@ describe("approval matrix in the form", () => {
         title: "Cost manager",
         agreement: "all",
         reviewerIds: [],
-        matrixRoles: ["costManager"],
+        fromMatrix: true,
         whenEmpty: "skip",
       },
     ],
@@ -239,7 +238,6 @@ describe("approval matrix in the form", () => {
     expect(form.useMatrix).toBe(true);
     expect(form.steps[0]).toMatchObject({
       reviewerSource: "matrix",
-      matrixRoles: ["costManager"],
       whenEmpty: "skip",
     });
     const input = toProcessInput(form, fields);
@@ -249,7 +247,7 @@ describe("approval matrix in the form", () => {
       title: "Cost manager",
       agreement: "all",
       reviewerIds: [],
-      matrixRoles: ["costManager"],
+      fromMatrix: true,
       whenEmpty: "skip",
       conditions: [],
     });

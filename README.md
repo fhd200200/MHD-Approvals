@@ -4,14 +4,16 @@ Approval workflows for **NocoBase 2.x** (modern client): approve or reject indiv
 
 > **Status:** `1.0.0-beta.6`. Feature-complete for 1.0 and tested end to end on NocoBase 2.2.53; not yet recommended for production.
 
-## Features (planned for 1.0)
+## Features
 
 - **Line-item approval:** reviewers approve some items and reject others; requests can end **Partially Approved**.
 - **Whole-record approval** for single records such as suppliers or contracts.
-- **Sequential steps** with parallel reviewers and **All / Any** agreement rules.
-- **Conditional steps** (for example, “Finance only when total ≥ 10,000”) and reviewers taken from record fields.
+- **Sequential steps** with **All / Any / In order** agreement rules: in order, reviewers decide one after another, and each is notified when their turn comes.
+- **Approval matrix:** reviewers, their order and who may submit come from your own table, per project (or company) and document type, so one process serves every project.
+- **Conditional steps** (for example, “Finance only when total ≥ 10,000”), reviewers taken from record fields, and steps skipped when a project has nobody for them.
 - **Record locking:** the record and its items cannot be edited while in review, or after approval.
-- **Native NocoBase review pages:** design the review screen with the standard NocoBase page designer; the plugin adds approval blocks and actions, and each process can replace the built-in request page with a page designed in the UI editor.
+- **Request numbers** per process (for example `LPO-2026-0001`).
+- **Native NocoBase pages:** add the approval blocks, columns and actions with the standard UI editor: submit, approval status, approval actions and timeline, item status, approve/reject selected items, and an "Approval requests" list with search, filters and bulk decisions. Each process can also replace the built-in request page with a page designed in the UI editor.
 - **Notifications** through NocoBase Notification Manager, and an optional **Workflow** bridge: an "Approval event" trigger and a "Submit for approval" node.
 - English and Arabic (RTL) interface.
 
@@ -30,7 +32,7 @@ To build the archive yourself: `npm ci && npm run package` (written to `release/
 
 ## Documentation
 
-Step-by-step guides with screenshots are coming in `docs/`. The design and roadmap are in [docs/plan.md](docs/plan.md).
+**User guide (Arabic, with screenshots):** [docs/guide/ar](docs/guide/ar/README.md). An English guide will follow. The design and roadmap are in [docs/plan.md](docs/plan.md).
 
 ## Development
 

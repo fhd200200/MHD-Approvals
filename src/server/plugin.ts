@@ -64,8 +64,8 @@ export default class MhdApprovalsServer extends Plugin {
 
   override async load() {
     this.service = new ApprovalService(this.db);
-    this.guards = new LockGuards(this.db, this.service.store, () =>
-      this.service.boundCollections(),
+    this.guards = new LockGuards(this.db, this.service.store, (transaction) =>
+      this.service.boundCollections(transaction),
     );
 
     // Side effects: written with each state change, delivered after commit.
@@ -93,6 +93,13 @@ export default class MhdApprovalsServer extends Plugin {
       );
     }
 
+    // A submission's collections are guarded at once, on every node (a process created
+    // on another node may not have reached this node's cached list yet).
+    this.service.onLocking = async (collections) => {
+      if (this.guards.markBound(collections)) {
+        await this.sendSyncMessage({ type: "locking", collections });
+      }
+    };
     this.service.onProcessesChanged = async () => {
       this.guards.invalidate();
       // Other nodes of a cluster drop their cached list too.
@@ -187,8 +194,11 @@ export default class MhdApprovalsServer extends Plugin {
     return this.optionalPlugin<WorkflowPlugin>("workflow");
   }
 
-  override async handleSyncMessage(message: { type?: string }) {
+  override async handleSyncMessage(message: { type?: string; collections?: unknown }) {
     if (message?.type === "processesChanged") this.guards?.invalidate();
+    if (message?.type === "locking" && Array.isArray(message.collections)) {
+      this.guards?.markBound(message.collections.filter((c): c is string => typeof c === "string"));
+    }
   }
 
   override async afterEnable() {

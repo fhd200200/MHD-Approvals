@@ -157,6 +157,13 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - A failed delivery is retried with exponential backoff (5 s, 10 s, 20 s … up to 30 min), at most 8 attempts; the last error is kept on the row. Delivered rows are deleted after 30 days.
 - Delivery is at least once. Workflow executions carry the event key `mhd-approvals:<outboxId>`, and a row whose execution already exists is not triggered again.
 
+## Record locks
+
+- While a request is in review (and after approval, with `lockAfterApproval`), NocoBase refuses to create, change or delete its record and items, and to add or move items into it, with `RECORD_LOCKED` (423). This applies to every write through NocoBase, including the API, bulk writes and upserts.
+- Writes to a collection used by a process must run in a transaction (`TRANSACTION_REQUIRED`); NocoBase's own writes always do.
+- Only collections used by a process (as records or items) are checked; writes to any other collection pass without a query. Each node keeps that list for up to 10 seconds and drops it when a process changes, on every node. A submission adds its collections to the list at once, on every node, so its locks hold even if the process was created moments before on another node.
+- Direct SQL, other data sources, and writes with hooks turned off are not checked.
+
 ## Workflow
 
 With the **Workflow** plugin enabled, the plugin adds:

@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- Faster under load (measured with the load tests in `scripts/load/`; one NocoBase process, 30 requests at once):
+  - Writes to collections that no process uses no longer pay for the lock check: their speed is the same as without the plugin. A submission marks its collections as guarded at once, on every node, so a process created moments before is enforced too.
+  - The requests list with 100,000 requests: "All" went from 3.6 s to 0.5 s (p50), "Waiting for me" from 1.4 s to 0.4 s, and "Involving me" from 2.7 s to 0.6 s. The check that a request's record still exists uses the record's key index, and a reviewer's tasks are read in the same query.
+  - The list checks the title's read permission once per collection, not once per row.
+- No database change: updating the plugin is enough (no `yarn nocobase upgrade` needed).
+
 ## [1.0.0-beta.8] - 2026-12-03
 
 ### Changed

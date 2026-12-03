@@ -42,19 +42,27 @@ export function parentMarker(foreignKey: string, parentValue: unknown): string {
 /**
  * Blocks writes, through NocoBase, to records and items locked by an approval request.
  *
- * The lock check always reads the lock table — it never trusts a cache — so every
- * node of a cluster enforces locks committed by any other node. Direct SQL and
- * writes with hooks disabled are outside this boundary.
+ * Only collections used by a process (as records or items) can hold locks, so writes to
+ * any other collection are let through without a query. That list is cached for up to
+ * `BOUND_TTL_MS`, and dropped on every node when a process changes. For a collection in
+ * the list, the lock check always reads the lock table, so every node of a cluster
+ * enforces locks committed by any other node. Direct SQL and writes with hooks disabled
+ * are outside this boundary.
  */
 export class LockGuards {
   private bound: { names: Set<string>; at: number } | null = null;
+  private loading: Promise<Set<string>> | null = null;
+  /** Bumped by `invalidate`: a load started before it does not set the list. */
+  private generation = 0;
+  /** Collections marked by submissions, with the time (see `markBound`). */
+  private readonly marked = new Map<string, number>();
   private active = false;
   private readonly listeners: Array<[string, Listener]>;
 
   constructor(
     private readonly db: Database,
     private readonly store: ApprovalStore,
-    private readonly loadBound: () => Promise<Set<string>>,
+    private readonly loadBound: (transaction?: Transaction) => Promise<Set<string>>,
   ) {
     this.listeners = [
       [
@@ -87,16 +95,61 @@ export class LockGuards {
     this.active = false;
   }
 
-  /** Forget the cached list of bound collections (after a process change, on any node). */
-  invalidate(): void {
-    this.bound = null;
+  /**
+   * Adds collections that now hold locks (a submission), at once: a write to them is
+   * checked even before the cached list is reloaded. True unless all were listed already.
+   */
+  markBound(names: string[]): boolean {
+    const now = Date.now();
+    for (const name of names) this.marked.set(name, now);
+    if (!this.bound) return true;
+    const added = names.filter((name) => !this.bound?.names.has(name));
+    for (const name of added) this.bound.names.add(name);
+    return added.length > 0;
   }
 
-  private async isBound(name: string): Promise<boolean> {
-    if (!this.bound || Date.now() - this.bound.at > BOUND_TTL_MS) {
-      this.bound = { names: await this.loadBound(), at: Date.now() };
+  /** Forget the cached list of bound collections (after a process change, on any node). */
+  invalidate(): void {
+    this.generation++;
+    this.bound = null;
+    this.loading = null;
+  }
+
+  /**
+   * Whether a process uses this collection. An expired list still answers while it is
+   * reloaded in the background; without a list, the caller waits for the one load in
+   * flight, which runs in the caller's transaction: a write holding a connection never
+   * waits for a second one (30 concurrent writes could otherwise exhaust the pool).
+   */
+  private async isBound(name: string, transaction?: Transaction): Promise<boolean> {
+    if (this.bound && Date.now() - this.bound.at <= BOUND_TTL_MS) return this.bound.names.has(name);
+    if (this.bound) {
+      void this.reload().catch(() => undefined); // Keeps the expired list on failure.
+      return this.bound.names.has(name);
     }
-    return this.bound.names.has(name);
+    return (await this.reload(transaction)).has(name);
+  }
+
+  private reload(transaction?: Transaction): Promise<Set<string>> {
+    if (!this.loading) {
+      const started = Date.now();
+      const generation = this.generation;
+      const loading: Promise<Set<string>> = this.loadBound(transaction)
+        .then((names) => {
+          // Collections marked by a submission during the load stay guarded.
+          for (const [name, at] of this.marked) {
+            if (at >= started) names.add(name);
+            else this.marked.delete(name);
+          }
+          if (generation === this.generation) this.bound = { names, at: Date.now() };
+          return names;
+        })
+        .finally(() => {
+          if (this.loading === loading) this.loading = null;
+        });
+      this.loading = loading;
+    }
+    return this.loading;
   }
 
   private nameOf(instance: Model): string {
@@ -104,27 +157,32 @@ export class LockGuards {
     return model.collection?.name ?? model.name;
   }
 
-  private watched(name: string): boolean {
-    return isSourceCollection(this.db.getCollection(name));
+  /** A business collection used by a process: the only ones that can hold locks. */
+  private async watched(name: string, transaction?: Transaction): Promise<boolean> {
+    return (
+      isSourceCollection(this.db.getCollection(name)) && (await this.isBound(name, transaction))
+    );
   }
 
   private async checkInstance(instance: Model, options: WriteOptions): Promise<void> {
     const name = this.nameOf(instance);
-    if (this.watched(name)) await this.check(name, [instance], options.transaction);
+    if (await this.watched(name, options.transaction)) {
+      await this.check(name, [instance], options.transaction);
+    }
   }
 
   private async checkMany(instances: Model[], options: WriteOptions): Promise<void> {
     const first = instances[0];
     if (!first) return;
     const name = this.nameOf(first);
-    if (!this.watched(name)) return;
+    if (!(await this.watched(name, options.transaction))) return;
     // With updateOnDuplicate, "new" instances may overwrite existing rows: check their keys too.
     await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
   }
 
   private async checkBulk(options: WriteOptions): Promise<void> {
     const name = options.model?.name;
-    if (!name || !options.model || !this.watched(name)) return;
+    if (!name || !options.model || !(await this.watched(name, options.transaction))) return;
     await this.requireTransaction(name, options.transaction);
     // Current read with row locks: exactly the rows the bulk write is about to change.
     const rows = await options.model.findAll({
@@ -149,7 +207,7 @@ export class LockGuards {
   private async checkUpsert(values: Data, options: WriteOptions): Promise<void> {
     const model = options.model;
     const name = model?.name;
-    if (!name || !model || !this.watched(name)) return;
+    if (!name || !model || !(await this.watched(name, options.transaction))) return;
     await this.requireTransaction(name, options.transaction);
 
     const keySets: string[][] = [];

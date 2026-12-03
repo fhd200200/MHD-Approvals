@@ -116,6 +116,8 @@ export class ApprovalService {
   readonly store: ApprovalStore;
   /** Called after a process is created, changed or deleted (lock bindings depend on it). */
   onProcessesChanged: () => Promise<void> = async () => {};
+  /** Called when a submission locks records of these collections (the lock guard skips others). */
+  onLocking: (collections: string[]) => Promise<void> = async () => {};
   /** Writes notifications and workflow events to the outbox (set by the plugin). */
   effects: Effects | null = null;
 
@@ -279,8 +281,10 @@ export class ApprovalService {
   }
 
   /** Collections (records and item collections) used by any process, enabled or not. */
-  async boundCollections(): Promise<Set<string>> {
-    const rows = await this.store.model("mhdApprovalProcesses").findAll();
+  async boundCollections(transaction?: Transaction): Promise<Set<string>> {
+    const rows = await this.store
+      .model("mhdApprovalProcesses")
+      .findAll(transaction ? { transaction } : {});
     const names = new Set<string>();
     for (const p of rows.map((row) => processRow(row))) {
       names.add(p.collectionName);
@@ -534,6 +538,7 @@ export class ApprovalService {
         itemKeys.map((itemKey) => ({ requestId, itemKey, status: "pending" })),
         { transaction },
       );
+      await this.onLocking([collection.name, ...(itemsCollection ? [itemsCollection] : [])]);
       await this.store.createLocks(
         requestId,
         [
@@ -1176,11 +1181,18 @@ export class ApprovalService {
   }
 
   /** The frozen title, or "#<key>" when the reader may not see the field it came from. */
-  private displayTitle(actor: Actor, request: Model): string {
+  private displayTitle(
+    actor: Actor,
+    request: Model,
+    readable: Map<string, boolean> = new Map(),
+  ): string {
     const titleField = request.get("titleField") as string | null;
     const collection = request.get("sourceCollection") as string;
-    if (titleField && canReadField(actor, collection, titleField)) {
-      return request.get("title") as string;
+    if (titleField) {
+      // One permission check per collection and field, not per row of a list.
+      const key = `${collection}\u0000${titleField}`;
+      if (!readable.has(key)) readable.set(key, canReadField(actor, collection, titleField));
+      if (readable.get(key)) return request.get("title") as string;
     }
     return `#${request.get("sourceKey") as string}`;
   }
@@ -1246,14 +1258,8 @@ export class ApprovalService {
     const Requests = this.store.model("mhdApprovalRequests");
     const where: Data[] = [];
     if (input.view === "pending" || input.view === "involved") {
-      const tasks = await this.store.model("mhdApprovalTasks").findAll({
-        where: {
-          userId: actor.userId,
-          ...(input.view === "pending" ? { status: "pending" } : {}),
-        },
-        attributes: ["requestId"],
-      });
-      where.push({ id: { [Op.in]: [...new Set(tasks.map((t) => Number(t.get("requestId"))))] } });
+      // The reader's tasks, as a subquery: a reviewer may have thousands of them.
+      where.push({ id: { [Op.in]: this.taskRequests(actor.userId, input.view === "pending") } });
     } else if (input.view === "mine") {
       where.push({ initiatorId: actor.userId });
     } else {
@@ -1311,7 +1317,7 @@ export class ApprovalService {
       [Op.or]: [
         // A source record may have been deleted since (once its request released it).
         ...open.map((name) => ({
-          [Op.and]: [{ sourceCollection: name }, { sourceKey: { [Op.in]: this.keysOf(name) } }],
+          [Op.and]: [{ sourceCollection: name }, this.recordExists(name)],
         })),
         ...(visibleIds.length ? [{ id: { [Op.in]: visibleIds } }] : []),
       ],
@@ -1325,6 +1331,7 @@ export class ApprovalService {
       offset: (input.page - 1) * input.pageSize,
     });
     const names = await this.store.userNames(rows.map((r) => r.get("initiatorId") as string));
+    const readable = new Map<string, boolean>();
     return {
       rows: rows.map((r) => {
         const steps = r.get("steps") as FrozenStep[];
@@ -1337,7 +1344,7 @@ export class ApprovalService {
           mode: r.get("mode"),
           sourceCollection: r.get("sourceCollection"),
           sourceKey: r.get("sourceKey"),
-          title: this.displayTitle(actor, r),
+          title: this.displayTitle(actor, r, readable),
           status: r.get("status"),
           currentStepTitle:
             r.get("status") === "in_review" ? (steps[current]?.title ?? null) : null,
@@ -1357,22 +1364,56 @@ export class ApprovalService {
     };
   }
 
-  /**
-   * The primary keys of a collection's records as text (the form `sourceKey` stores), as
-   * a subquery: requests whose record was deleted are left out in the query itself.
-   */
-  private keysOf(collectionName: string) {
-    const { model } = this.db.getCollection(collectionName);
+  /** `(SELECT requestId FROM tasks WHERE userId = … [AND status = 'pending'])`. */
+  private taskRequests(userId: UserId, pendingOnly: boolean) {
     const { sequelize } = this.db;
-    const generator = sequelize.getQueryInterface().queryGenerator as {
+    const Tasks = this.store.model("mhdApprovalTasks");
+    const q = sequelize.getQueryInterface().queryGenerator as {
       quoteTable(table: unknown): string;
       quoteIdentifier(name: string): string;
     };
-    const pk = model.primaryKeyAttribute;
-    const column = generator.quoteIdentifier(model.rawAttributes[pk]?.field ?? pk);
-    const text = ["mysql", "mariadb"].includes(sequelize.getDialect()) ? "CHAR" : "TEXT";
+    const column = (name: string) => q.quoteIdentifier(Tasks.rawAttributes[name]?.field ?? name);
+    const status = pendingOnly ? ` AND ${column("status")} = 'pending'` : "";
     return sequelize.literal(
-      `(SELECT CAST(${column} AS ${text}) FROM ${generator.quoteTable(model.getTableName())})`,
+      `(SELECT ${column("requestId")} FROM ${q.quoteTable(Tasks.getTableName())} WHERE ${column("userId")} = ${sequelize.escape(userId)}${status})`,
+    );
+  }
+
+  /**
+   * `EXISTS (…)`: the request's source record still exists in `collectionName` (it may
+   * have been deleted once its request released it). The stored key (text) is cast to
+   * the primary key's type, so the lookup uses the primary key index; the cast applies
+   * only to rows of this collection, whose keys all have that type.
+   */
+  private recordExists(collectionName: string) {
+    const { model } = this.db.getCollection(collectionName);
+    const { sequelize } = this.db;
+    const Requests = this.store.model("mhdApprovalRequests");
+    const q = sequelize.getQueryInterface().queryGenerator as {
+      quoteTable(table: unknown): string;
+      quoteIdentifier(name: string): string;
+    };
+    const mysql = ["mysql", "mariadb"].includes(sequelize.getDialect());
+    const pk = model.primaryKeyAttribute;
+    const attribute = model.rawAttributes[pk];
+    const column = `o.${q.quoteIdentifier(attribute?.field ?? pk)}`;
+    const outer = (name: string) =>
+      `${q.quoteIdentifier(Requests.name)}.${q.quoteIdentifier(Requests.rawAttributes[name]?.field ?? name)}`;
+    const key = `CASE WHEN ${outer("sourceCollection")} = ${sequelize.escape(collectionName)} THEN ${outer("sourceKey")} END`;
+    const type = String((attribute?.type as { key?: string } | undefined)?.key ?? "");
+    let condition: string;
+    if (["INTEGER", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT"].includes(type)) {
+      condition = `${column} = CAST(${key} AS ${mysql ? "SIGNED" : "BIGINT"})`;
+    } else if (type === "UUID" && !mysql) {
+      condition = `${column} = CAST(${key} AS UUID)`;
+    } else if (["STRING", "CHAR", "TEXT", "UUID"].includes(type)) {
+      condition = `${column} = ${key}`;
+    } else {
+      // Another key type: compare as text (correct, without the index).
+      condition = `CAST(${column} AS ${mysql ? "CHAR" : "TEXT"}) = ${key}`;
+    }
+    return sequelize.literal(
+      `EXISTS (SELECT 1 FROM ${q.quoteTable(model.getTableName())} AS o WHERE ${condition})`,
     );
   }
 

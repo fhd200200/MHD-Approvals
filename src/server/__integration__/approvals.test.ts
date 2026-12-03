@@ -1032,6 +1032,35 @@ describe("submission rules and security", () => {
     expect(Object.keys(statuses)).toEqual([String(own.id)]);
   });
 
+  it("leaves out requests whose record was deleted since", async () => {
+    const alice = await w.as("alice");
+    const root = await w.as("root");
+    const order = await createOrder(alice, {
+      code: "PO-gone",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const submitted = await call(alice, "submit", {
+      processId: lineProcessId,
+      sourceKey: order.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    const sent = submitted.data as { id: number; version: number };
+    const ids = async () =>
+      (
+        (await call(root, "list", { view: "all", pageSize: 100 })).data as Array<{ id: number }>
+      ).map((r) => r.id);
+    expect(await ids()).toContain(sent.id);
+    // Withdrawn: the record is no longer locked, and can be deleted.
+    const withdrawn = await call(alice, "withdraw", { requestId: sent.id, version: sent.version });
+    expect(withdrawn.status, JSON.stringify(withdrawn.error)).toBe(200);
+    const deleted = await root.resource("orders").destroy({ filterByTk: order.id });
+    expect(deleted.status).toBe(200);
+    expect(await ids()).not.toContain(sent.id);
+    expect((await call(root, "get", { requestId: sent.id })).status).toBe(403);
+  });
+
   it("lets an auditor list every request without acting on them", async () => {
     const auditor = await w.as("auditor");
     const all = await call(auditor, "list", { view: "all", pageSize: 100 });

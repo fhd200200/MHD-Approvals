@@ -1308,7 +1308,10 @@ export class ApprovalService {
     if (open.length === 0 && visibleIds.length === 0) return empty;
     where.push({
       [Op.or]: [
-        ...(open.length ? [{ sourceCollection: { [Op.in]: open } }] : []),
+        // A source record may have been deleted since (once its request released it).
+        ...open.map((name) => ({
+          [Op.and]: [{ sourceCollection: name }, { sourceKey: { [Op.in]: this.keysOf(name) } }],
+        })),
         ...(visibleIds.length ? [{ id: { [Op.in]: visibleIds } }] : []),
       ],
     });
@@ -1351,6 +1354,25 @@ export class ApprovalService {
       page: input.page,
       pageSize: input.pageSize,
     };
+  }
+
+  /**
+   * The primary keys of a collection's records as text (the form `sourceKey` stores), as
+   * a subquery: requests whose record was deleted are left out in the query itself.
+   */
+  private keysOf(collectionName: string) {
+    const { model } = this.db.getCollection(collectionName);
+    const { sequelize } = this.db;
+    const generator = sequelize.getQueryInterface().queryGenerator as {
+      quoteTable(table: unknown): string;
+      quoteIdentifier(name: string): string;
+    };
+    const pk = model.primaryKeyAttribute;
+    const column = generator.quoteIdentifier(model.rawAttributes[pk]?.field ?? pk);
+    const text = ["mysql", "mariadb"].includes(sequelize.getDialect()) ? "CHAR" : "TEXT";
+    return sequelize.literal(
+      `(SELECT CAST(${column} AS ${text}) FROM ${generator.quoteTable(model.getTableName())})`,
+    );
   }
 
   /**

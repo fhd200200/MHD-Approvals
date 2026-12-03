@@ -80,4 +80,21 @@ describe("lock guard: collections used by a process", () => {
     expect(await probe.isBound("tickets")).toBe(true);
     expect(load).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps a submission's collections guarded when a reload reads an older snapshot", async () => {
+    vi.useFakeTimers();
+    const load = vi
+      .fn<(transaction?: unknown) => Promise<Set<string>>>()
+      .mockResolvedValueOnce(new Set(["orders"]))
+      // A transaction that started before the "tickets" process was committed.
+      .mockResolvedValue(new Set(["orders"]));
+    const { g, probe } = guards(load);
+    expect(await probe.isBound("orders")).toBe(true);
+    g.markBound(["tickets"]); // A submission locks a ticket.
+    vi.advanceTimersByTime(5);
+    g.invalidate(); // Then the cache is dropped, and reloaded from the old snapshot.
+    expect(await probe.isBound("tickets", "old-snapshot")).toBe(true);
+    g.invalidate();
+    expect(await probe.isBound("tickets")).toBe(true);
+  });
 });

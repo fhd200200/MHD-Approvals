@@ -54,8 +54,12 @@ export class LockGuards {
   private loading: Promise<Set<string>> | null = null;
   /** Bumped by `invalidate`: a load started before it does not set the list. */
   private generation = 0;
-  /** Collections marked by submissions, with the time (see `markBound`). */
-  private readonly marked = new Map<string, number>();
+  /**
+   * Collections that a submission on this node or another has locked records of. They
+   * stay guarded whatever a reload returns: a load may read an older snapshot (for
+   * example a MySQL REPEATABLE READ transaction that started before the process).
+   */
+  private readonly marked = new Set<string>();
   private active = false;
   private readonly listeners: Array<[string, Listener]>;
 
@@ -100,8 +104,7 @@ export class LockGuards {
    * checked even before the cached list is reloaded. True unless all were listed already.
    */
   markBound(names: string[]): boolean {
-    const now = Date.now();
-    for (const name of names) this.marked.set(name, now);
+    for (const name of names) this.marked.add(name);
     if (!this.bound) return true;
     const added = names.filter((name) => !this.bound?.names.has(name));
     for (const name of added) this.bound.names.add(name);
@@ -132,15 +135,10 @@ export class LockGuards {
 
   private reload(transaction?: Transaction): Promise<Set<string>> {
     if (!this.loading) {
-      const started = Date.now();
       const generation = this.generation;
       const loading: Promise<Set<string>> = this.loadBound(transaction)
         .then((names) => {
-          // Collections marked by a submission during the load stay guarded.
-          for (const [name, at] of this.marked) {
-            if (at >= started) names.add(name);
-            else this.marked.delete(name);
-          }
+          for (const name of this.marked) names.add(name);
           if (generation === this.generation) this.bound = { names, at: Date.now() };
           return names;
         })

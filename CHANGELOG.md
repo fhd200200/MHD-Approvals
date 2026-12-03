@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.8] - 2026-12-03
+
 ### Changed
 
 - The requests list ("All" tab and the others) counts and pages in the database. Before, it loaded every matching request to check it, which grew slow with many requests. Requests on collections with a data scope are still checked record by record.

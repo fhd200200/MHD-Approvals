@@ -20,12 +20,12 @@ node scripts/load/run.mjs reads    # list (all / pending / involved / mine / sea
 
 Environment variables:
 
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `LOAD_URL` | The server's address | `http://127.0.0.1:13000` |
-| `LOAD_ADMIN`, `LOAD_ADMIN_PASSWORD` | The administrator's sign-in | `admin@nocobase.com`, `admin123` |
-| `LOAD_CONCURRENCY` | How many requests run at once | 30 |
-| `LOAD_STATE` | The file that keeps ids between phases | a file in the system temp folder |
+| Variable                            | Meaning                                | Default                          |
+| ----------------------------------- | -------------------------------------- | -------------------------------- |
+| `LOAD_URL`                          | The server's address                   | `http://127.0.0.1:13000`         |
+| `LOAD_ADMIN`, `LOAD_ADMIN_PASSWORD` | The administrator's sign-in            | `admin@nocobase.com`, `admin123` |
+| `LOAD_CONCURRENCY`                  | How many requests run at once          | 30                               |
+| `LOAD_STATE`                        | The file that keeps ids between phases | a file in the system temp folder |
 
 ## Testing reads with a large history
 

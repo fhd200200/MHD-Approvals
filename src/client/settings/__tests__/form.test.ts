@@ -5,6 +5,7 @@ import {
   emptyForm,
   emptyStep,
   fieldChoices,
+  isComparable,
   operatorsFor,
   toFormValues,
   toProcessInput,
@@ -321,5 +322,17 @@ describe("approval matrix in the form", () => {
       userIds: ["1"],
       roleNames: ["staff"],
     });
+  });
+});
+
+describe("isComparable", () => {
+  it("offers plain fields and many-to-one links, not JSON or lists", () => {
+    expect(isComparable({ type: "string", target: null })).toBe(true);
+    expect(isComparable({ type: "integer", target: null })).toBe(true);
+    expect(isComparable({ type: "belongsTo", target: "projects" })).toBe(true);
+    for (const type of ["json", "jsonb", "array", "set"]) {
+      expect(isComparable({ type, target: null })).toBe(false);
+    }
+    expect(isComparable({ type: "hasMany", target: "lines" })).toBe(false);
   });
 });

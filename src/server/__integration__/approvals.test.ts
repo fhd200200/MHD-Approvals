@@ -987,6 +987,18 @@ describe("submission rules and security", () => {
     ).toEqual({});
   });
 
+  it("answers nothing about names that are not business collections, even to root", async () => {
+    const root = await w.as("root");
+    for (const collectionName of ["noSuchCollection", "mhdApprovalLocks", "users"]) {
+      const eligibility = await call(root, "eligibility", { collectionName, sourceKey: 1 });
+      expect(eligibility.status, collectionName).toBe(200);
+      expect(eligibility.data).toEqual({ latest: null, processes: [] });
+      const statuses = await call(root, "statuses", { collectionName, sourceKeys: [1] });
+      expect(statuses.status, collectionName).toBe(200);
+      expect(statuses.data).toEqual({});
+    }
+  });
+
   it("applies the role's data scope to submission and reading", async () => {
     const alice = await w.as("alice");
     const aliceOrder = await createOrder(alice, {
@@ -1247,6 +1259,10 @@ describe("request numbers and search", () => {
     expect(await search({ search: `#${target.id}` })).toEqual([target.id]);
     expect(await search({ search: "alice" })).toContain(target.id);
     expect(await search({ search: "no such request" })).toEqual([]);
+    // Ignores case; LIKE wildcards are matched as text.
+    expect(await search({ search: "FINDME" })).toEqual([target.id]);
+    expect(await search({ search: "%" })).toEqual([]);
+    expect(await search({ search: "PO_findme" })).toEqual([]);
 
     const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();

@@ -123,6 +123,29 @@ describe("timeline", () => {
       ["Rejected", {}, "red", null, null],
     ]);
   });
+  it("says when a workflow submitted the request", () => {
+    const at = "2026-01-01T00:00:00Z";
+    const event = (type: "submitted" | "resubmitted", data: Record<string, unknown> | null) => ({
+      type,
+      actor: { id: "2", name: "Sara" },
+      stepIndex: 0,
+      comment: null,
+      data,
+      createdAt: at,
+    });
+    const d = detail({
+      events: [
+        event("submitted", { via: "workflow" }),
+        event("resubmitted", { previousRequestId: "1", via: "workflow" }),
+        event("resubmitted", { previousRequestId: "1" }),
+      ],
+    });
+    expect(timeline(d).map((e) => [e.text, e.actor])).toEqual([
+      ["Submitted by a workflow", "Sara"],
+      ["Submitted again by a workflow", "Sara"],
+      ["Submitted again", "Sara"],
+    ]);
+  });
 });
 
 describe("stepTurns", () => {

@@ -35,7 +35,7 @@ With a process that has one step, **In order, one after another**, from the appr
 
 ## Important rules
 
-- **Matching:** the plugin takes the rows whose **type** is the process type, that are **active**, and that **match the record** on all the match fields (such as the project). If the record itself has no project, no row matches it.
+- **Matching:** the plugin takes the rows whose **type** is the process type, that are **active**, and that **match the record** on all the match fields (such as the project). If the record itself has no project, no row matches it. Match fields must be text, a number, a select or a many-to-one link. **JSON** fields are not accepted, because anyone who edits the record could write a value in them that matches a project that is not theirs.
 - **Order:** rows without an order number come last, and they approve together.
 - **Duplicate person:** if the same person appears in more than one row, they are counted once, at their first turn.
 - **Initiator rows** (Participation = Initiator) never approve. A row whose participation is empty is counted as an approver.

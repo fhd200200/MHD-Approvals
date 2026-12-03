@@ -41,6 +41,8 @@ It sends a record for approval from inside a Workflow, for example when a new re
 - **Record ID.**
 - **Submitted by (user ID):** must be allowed to submit in this process, by the same rules as "Who can submit", including the approval matrix.
 
+The request is recorded in the submitter's name, and the timeline shows **"Submitted by a workflow"**, so it is clear that this person did not press the button themselves.
+
 ## Permissions
 
 - **Participants:** any signed-in user can submit and approve in the requests that concern them. The plugin checks the rules by itself:

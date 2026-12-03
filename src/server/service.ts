@@ -6,6 +6,7 @@ import {
   readableFields,
   requireCapability,
   requireVisibleRecord,
+  viewScope,
   visibleKeys,
   type Actor,
 } from "./access";
@@ -51,6 +52,7 @@ import { ApprovalStore } from "./store";
 import type { ProcessInput, ProcessMatrix } from "./validation";
 
 type Data = Record<string, unknown>;
+type ModelStatic = ReturnType<Database["getModel"]>;
 
 interface ProcessRow {
   id: number;
@@ -546,6 +548,8 @@ export class ApprovalService {
         ],
         transaction,
       );
+      // A workflow submits in the initiator's name: the timeline says so.
+      const via = actor ? {} : { via: "workflow" };
       await this.store.model("mhdApprovalEvents").create(
         {
           requestId,
@@ -553,7 +557,12 @@ export class ApprovalService {
           actorId: who.userId,
           stepIndex: 0,
           comment: input.comment ?? null,
-          data: policy.kind === "resubmit" ? { previousRequestId: policy.previousRequestId } : null,
+          data:
+            policy.kind === "resubmit"
+              ? { previousRequestId: policy.previousRequestId, ...via }
+              : actor
+                ? null
+                : via,
         },
         { transaction },
       );
@@ -1005,7 +1014,11 @@ export class ApprovalService {
     if (m.activeField) filter.push({ [m.activeField]: true });
     for (const match of m.matches) {
       const value = recordValue(match.recordField);
-      if (value === null || value === undefined || value === "") return null;
+      // Only plain values: an object (a JSON field, even of a process saved before it was
+      // refused) would be read by the query as filter operators, e.g. {"$ne": …}.
+      if (!["string", "number", "boolean", "bigint"].includes(typeof value) || value === "") {
+        return null;
+      }
       filter.push({ [column(match.matrixField)]: value });
     }
     return { table, column, filter };
@@ -1229,71 +1242,84 @@ export class ApprovalService {
       pageSize: number;
     },
   ) {
-    const filter: Data[] = [];
-    if (input.view === "pending") {
-      filter.push({ "tasks.userId": actor.userId, "tasks.status": "pending" });
+    const Requests = this.store.model("mhdApprovalRequests");
+    const where: Data[] = [];
+    if (input.view === "pending" || input.view === "involved") {
+      const tasks = await this.store.model("mhdApprovalTasks").findAll({
+        where: {
+          userId: actor.userId,
+          ...(input.view === "pending" ? { status: "pending" } : {}),
+        },
+        attributes: ["requestId"],
+      });
+      where.push({ id: { [Op.in]: [...new Set(tasks.map((t) => Number(t.get("requestId"))))] } });
     } else if (input.view === "mine") {
-      filter.push({ initiatorId: actor.userId });
-    } else if (input.view === "involved") {
-      filter.push({ "tasks.userId": actor.userId });
+      where.push({ initiatorId: actor.userId });
     } else {
       requireCapability(actor, "listAll");
     }
-    if (input.status) filter.push({ status: { $in: input.status } });
-    if (input.processId) filter.push({ processId: input.processId });
-    if (input.submittedFrom) filter.push({ createdAt: { $gte: input.submittedFrom } });
-    if (input.submittedTo) filter.push({ createdAt: { $lte: input.submittedTo } });
+    if (input.status) where.push({ status: { [Op.in]: input.status } });
+    if (input.processId) where.push({ processId: input.processId });
+    if (input.submittedFrom) where.push({ createdAt: { [Op.gte]: new Date(input.submittedFrom) } });
+    if (input.submittedTo) where.push({ createdAt: { [Op.lte]: new Date(input.submittedTo) } });
 
-    // Every candidate's source must be visible to the reader (permissions and data
-    // scope), and the count and pagination apply after that filter.
-    const found = await this.db.getRepository("mhdApprovalRequests").find({
-      filter: { $and: filter },
-      fields: [
-        "id",
-        "sourceCollection",
-        "sourceKey",
-        "number",
-        "title",
-        "titleField",
-        "initiatorId",
-      ],
-      sort: ["-id"],
-    });
-    const candidates = input.search ? await this.matching(actor, found, input.search) : found;
-    const byCollection = new Map<string, Array<{ id: number; key: string }>>();
-    const seen = new Set<number>();
-    for (const c of candidates) {
-      const id = Number(c.get("id"));
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const name = c.get("sourceCollection") as string;
-      const list = byCollection.get(name) ?? [];
-      list.push({ id, key: c.get("sourceKey") as string });
-      byCollection.set(name, list);
-    }
-    const visibleIds = new Set<number>();
-    for (const [name, entries] of byCollection) {
+    // Every request's source must be visible to the reader (permissions and data scope),
+    // and the count and pagination apply after that. A collection the reader views
+    // without a data scope is allowed as a whole, in the query; records of a scoped one
+    // are checked by key.
+    const pairs = (await Requests.findAll({
+      where: { [Op.and]: where },
+      attributes: ["sourceCollection", "titleField"],
+      // Column names (they differ from the attributes when the database is underscored).
+      group: ["sourceCollection", "titleField"].map(
+        (attribute) => Requests.rawAttributes[attribute]?.field ?? attribute,
+      ),
+      raw: true,
+    })) as unknown as Array<{ sourceCollection: string; titleField: string | null }>;
+    const open: string[] = [];
+    const visibleIds: number[] = [];
+    for (const name of new Set(pairs.map((p) => p.sourceCollection))) {
       if (!this.db.getCollection(name)) continue;
+      let scope: Data | undefined;
+      try {
+        scope = await viewScope(actor, this.db, name);
+      } catch (error) {
+        if (error instanceof ApprovalError) continue;
+        throw error;
+      }
+      if (!scope) {
+        open.push(name);
+        continue;
+      }
+      const rows = (await Requests.findAll({
+        where: { [Op.and]: [...where, { sourceCollection: name }] },
+        attributes: ["id", "sourceKey"],
+        raw: true,
+      })) as unknown as Array<{ id: number | string; sourceKey: string }>;
       const keys = await visibleKeys(
         actor,
         this.db,
         name,
-        entries.map((e) => e.key),
+        rows.map((r) => r.sourceKey),
       );
-      for (const e of entries) if (keys.has(e.key)) visibleIds.add(e.id);
+      for (const r of rows) if (keys.has(r.sourceKey)) visibleIds.push(Number(r.id));
     }
-    const ordered = [...seen].filter((id) => visibleIds.has(id));
-    const count = ordered.length;
-    const pageIds = ordered.slice((input.page - 1) * input.pageSize, input.page * input.pageSize);
-    const fetched = pageIds.length
-      ? await this.store
-          .model("mhdApprovalRequests")
-          .findAll({ where: { id: { [Op.in]: pageIds } } })
-      : [];
-    const position = new Map(pageIds.map((id, index) => [id, index]));
-    const rows = fetched.sort(
-      (a, b) => (position.get(Number(a.get("id"))) ?? 0) - (position.get(Number(b.get("id"))) ?? 0),
-    );
+    const empty = { rows: [], count: 0, page: input.page, pageSize: input.pageSize };
+    if (open.length === 0 && visibleIds.length === 0) return empty;
+    where.push({
+      [Op.or]: [
+        ...(open.length ? [{ sourceCollection: { [Op.in]: open } }] : []),
+        ...(visibleIds.length ? [{ id: { [Op.in]: visibleIds } }] : []),
+      ],
+    });
+    if (input.search) where.push(await this.searchCondition(actor, input.search, pairs));
+    const count = await Requests.count({ where: { [Op.and]: where } });
+    const rows = await Requests.findAll({
+      where: { [Op.and]: where },
+      order: [["id", "DESC"]],
+      limit: input.pageSize,
+      offset: (input.page - 1) * input.pageSize,
+    });
     const names = await this.store.userNames(rows.map((r) => r.get("initiatorId") as string));
     return {
       rows: rows.map((r) => {
@@ -1328,31 +1354,57 @@ export class ApprovalService {
   }
 
   /**
-   * Requests matching a search: by number (or `#id`), by title where the reader may
-   * read the title field (so a hidden title cannot be probed), or by initiator name.
+   * The condition for a search, ignoring case: the request number (or `#id`), the title
+   * where the reader may read the field it came from (so a hidden title cannot be
+   * probed), or the initiator's name.
    */
-  private async matching(actor: Actor, rows: Model[], search: string): Promise<Model[]> {
+  private async searchCondition(
+    actor: Actor,
+    search: string,
+    pairs: Array<{ sourceCollection: string; titleField: string | null }>,
+  ): Promise<Data> {
     const needle = search.toLowerCase();
-    const has = (value: unknown) =>
-      value !== null && value !== undefined && String(value).toLowerCase().includes(needle);
-    const names = await this.store.userNames([
-      ...new Set(rows.map((r) => r.get("initiatorId") as string)),
-    ]);
-    return rows.filter((r) => {
-      const id = String(r.get("id"));
-      if (has(r.get("number")) || needle === id || needle === `#${id}`) return true;
-      if (has(names.get(r.get("initiatorId") as string))) return true;
-      const titleField = r.get("titleField") as string | null;
-      return (
-        has(r.get("title")) &&
-        !!titleField &&
-        canReadField(actor, r.get("sourceCollection") as string, titleField)
+    // The text itself, not LIKE wildcards.
+    const pattern = `%${needle.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const { sequelize } = this.db;
+    /** `LOWER(column) LIKE pattern`, for an attribute of a model. */
+    const contains = (model: ModelStatic, attribute: string) =>
+      sequelize.where(
+        sequelize.fn("LOWER", sequelize.col(model.rawAttributes[attribute]?.field ?? attribute)),
+        { [Op.like]: pattern },
       );
+    const Requests = this.store.model("mhdApprovalRequests");
+    const Users = this.db.getModel("users");
+    const or: unknown[] = [contains(Requests, "number")];
+    const id = /^#?(\d{1,15})$/.exec(needle);
+    if (id) or.push({ id: Number(id[1]) });
+    // Initiators by the name the list shows: nickname, else username.
+    const users = await Users.findAll({
+      where: { [Op.or]: [contains(Users, "nickname"), contains(Users, "username")] },
+      attributes: ["id", "nickname", "username"],
     });
+    const initiators = users
+      .filter((u) =>
+        String((u.get("nickname") as string) || (u.get("username") as string) || "")
+          .toLowerCase()
+          .includes(needle),
+      )
+      .map((u) => String(u.get("id")));
+    if (initiators.length) or.push({ initiatorId: { [Op.in]: initiators } });
+    for (const { sourceCollection, titleField } of pairs) {
+      if (!titleField || !this.db.getCollection(sourceCollection)) continue;
+      if (!canReadField(actor, sourceCollection, titleField)) continue;
+      or.push({ [Op.and]: [{ sourceCollection }, { titleField }, contains(Requests, "title")] });
+    }
+    return { [Op.or]: or };
   }
 
   /** Which processes the actor can use for this record, and its current approval state. */
   async eligibility(actor: Actor, input: { collectionName: string; sourceKey: string | number }) {
+    // Approvals exist only on business collections: nothing to say about any other name.
+    if (!isSourceCollection(this.db.getCollection(input.collectionName))) {
+      return { latest: null, processes: [] };
+    }
     await requireVisibleRecord(actor, this.db, input.collectionName, input.sourceKey);
     const sourceKey = String(input.sourceKey);
     const history = await this.history(input.collectionName, sourceKey);
@@ -1414,6 +1466,7 @@ export class ApprovalService {
     actor: Actor,
     input: { collectionName: string; sourceKeys: Array<string | number> },
   ) {
+    if (!isSourceCollection(this.db.getCollection(input.collectionName))) return {};
     const visible = await visibleKeys(actor, this.db, input.collectionName, input.sourceKeys);
     if (visible.size === 0) return {};
     const rows = await this.store.model("mhdApprovalRequests").findAll({

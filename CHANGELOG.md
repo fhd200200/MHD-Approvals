@@ -6,7 +6,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Security
 
-- Approval matrix: a record field of type JSON (or a list) could be chosen as a matching field (for example Project = Project). Anyone who could edit the record could then write a value such as `{"$ne": "…"}`, which the matrix query read as a filter: they could submit as an initiator of another project and send the request to its approvers. Such fields are now refused when a process is saved, the editor no longer offers them, and at submission a value that is not text, a number or a boolean matches no row (this also covers processes saved before).
+- Approval matrix: a record field of type JSON (or a list) could be chosen as a matching field (for example Project = Project). Anyone who could edit the record could then write a value such as `{"$ne": "…"}`, which the matrix query read as a filter: they could submit as an initiator of another project and send the request to its approvers. Such fields are now refused when a process is saved, the editor no longer offers them, and at submission a value that is not text, a number, a boolean or a date matches no row (this also covers processes saved before).
 - `eligibility` and `statuses` answer only for business collections: an internal or unknown collection name returned an error (500) or was looked up.
 - The timeline says when a workflow submitted a request in someone's name ("Submitted by a workflow").
 

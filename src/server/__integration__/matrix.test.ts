@@ -606,4 +606,51 @@ describe("approval matrix", () => {
     expect(res.status).toBe(403);
     expect(res.error?.message).toMatch(/no initiator for this record/);
   });
+  it("matches a date field by its value", async () => {
+    const db = w.app.db;
+    await db.getRepository("collections.fields", "orders").create({
+      values: { name: "dueOn", type: "date", interface: "datetime" },
+      context: {},
+    });
+    await db.getRepository("collections.fields", "approvalMatrix").create({
+      values: { name: "dueOn", type: "date", interface: "datetime" },
+      context: {},
+    });
+    const due = "2026-12-31T00:00:00.000Z";
+    await db.getRepository("approvalMatrix").create({
+      values: {
+        dueOn: due,
+        userId: w.users.fin1.get("id") as number,
+        approvalType: "DATE",
+        isActive: true,
+      },
+    });
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "By date",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [steps[0]],
+        matrix: {
+          ...matrix,
+          typeValue: "DATE",
+          matches: [{ matrixField: "dueOn", recordField: "dueOn" }],
+        },
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-date", total: 1, dueOn: due },
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await stepsOf((res.data as { id: number }).id)).toEqual([["m", [idOf(w.users.fin1)]]]);
+  });
 });

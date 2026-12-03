@@ -1014,11 +1014,12 @@ export class ApprovalService {
     if (m.activeField) filter.push({ [m.activeField]: true });
     for (const match of m.matches) {
       const value = recordValue(match.recordField);
-      // Only plain values: an object (a JSON field, even of a process saved before it was
-      // refused) would be read by the query as filter operators, e.g. {"$ne": …}.
-      if (!["string", "number", "boolean", "bigint"].includes(typeof value) || value === "") {
-        return null;
-      }
+      // Only plain values and dates: another object (a JSON field, even of a process saved
+      // before it was refused) would be read by the query as filter operators, e.g. {"$ne": …}.
+      const plainValue =
+        ["string", "number", "boolean", "bigint"].includes(typeof value) ||
+        (value instanceof Date && !Number.isNaN(value.getTime()));
+      if (!plainValue || value === "") return null;
       filter.push({ [column(match.matrixField)]: value });
     }
     return { table, column, filter };

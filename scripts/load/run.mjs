@@ -25,9 +25,10 @@ const admin = await signIn(ADMIN.account, ADMIN.password);
 const A = (action, body) => must(admin, action, body);
 const load = () => JSON.parse(readFileSync(STATE, "utf8"));
 const save = (state) => writeFileSync(STATE, JSON.stringify(state));
+/** One sign-in per user, shared by concurrent callers (the promise is cached, not the token). */
 const tokens = new Map();
-const as = async (username) => {
-  if (!tokens.has(username)) tokens.set(username, await signIn(username));
+const as = (username) => {
+  if (!tokens.has(username)) tokens.set(username, signIn(username));
   return tokens.get(username);
 };
 const username = (i) => `lt_u${i + 1}`;
@@ -393,4 +394,6 @@ if (!phase) {
   console.error(`usage: node scripts/load/run.mjs ${Object.keys(phases).join("|")}`);
   process.exit(1);
 }
+// Sign everyone in first, so that no sign-in falls inside a timed phase.
+if (phase !== setup) await Promise.all(Array.from({ length: USERS }, (_, i) => as(username(i))));
 await phase();

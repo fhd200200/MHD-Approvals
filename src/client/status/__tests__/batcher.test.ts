@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { StatusBatcher } from "../batcher";
+import { StatusBatcher, type StatusEntry } from "../batcher";
 
 const entry = (requestId: number) => ({ requestId, status: "in_review" as const });
 
@@ -31,6 +31,22 @@ describe("StatusBatcher", () => {
     b.clear();
     await b.get("orders", 1);
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks again after a few seconds, so that others' decisions show", async () => {
+    let now = 1000;
+    let status: StatusEntry["status"] = "in_review";
+    const fetch = vi.fn(async (_: string, keys: string[]) =>
+      Object.fromEntries(keys.map((k) => [k, { requestId: 1, status }])),
+    );
+    const b = new StatusBatcher(fetch, 200, 5000, () => now);
+    expect((await b.get("orders", 1))?.status).toBe("in_review");
+    status = "approved";
+    now += 4999;
+    expect((await b.get("orders", 1))?.status).toBe("in_review");
+    now += 1;
+    expect((await b.get("orders", 1))?.status).toBe("approved");
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("resolves to null when the call fails", async () => {

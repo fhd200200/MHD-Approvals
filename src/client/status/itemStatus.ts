@@ -48,23 +48,31 @@ export function targetKey(t: RequestTarget): string | null {
   return null;
 }
 
+/** How long a loaded request serves the cells of a table (they render together). */
+export const REQUEST_CACHE_MS = 5000;
+
 /**
  * Loads each request once for all the cells of a table (by id, or the record's latest
- * request), until `clear()`. A request the reader may not see resolves to null.
+ * request), for a few seconds or until `clear()`. A request the reader may not see
+ * resolves to null. Short-lived, so that reopening a record shows decisions others
+ * made in the meantime.
  */
 export class RequestCache {
-  private cache = new Map<string, Promise<RequestDetail | null>>();
+  private cache = new Map<string, { promise: Promise<RequestDetail | null>; at: number }>();
 
-  constructor(private readonly api: ApprovalsApi) {}
+  constructor(
+    private readonly api: ApprovalsApi,
+    private readonly ttlMs = REQUEST_CACHE_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   get(target: RequestTarget): Promise<RequestDetail | null> {
     const key = targetKey(target);
     if (!key) return Promise.resolve(null);
-    let promise = this.cache.get(key);
-    if (!promise) {
-      promise = this.load(target).catch(() => null);
-      this.cache.set(key, promise);
-    }
+    const entry = this.cache.get(key);
+    if (entry && this.now() - entry.at < this.ttlMs) return entry.promise;
+    const promise = this.load(target).catch(() => null);
+    this.cache.set(key, { promise, at: this.now() });
     return promise;
   }
 

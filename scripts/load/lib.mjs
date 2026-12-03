@@ -100,3 +100,26 @@ export function print(s) {
       `p50=${String(s.p50).padStart(5)}ms p95=${String(s.p95).padStart(5)}ms max=${String(s.max).padStart(5)}ms${errors}`,
   );
 }
+
+/**
+ * Results of calls sent in pairs at once (`[a1, a2, b1, b2, …]`): each pair must have
+ * exactly one success, and the other call must fail with `code`. Prints the outcome and
+ * sets a failing exit code on any other result.
+ */
+export function checkPairs(results, code) {
+  let good = 0;
+  for (let i = 0; i < results.length; i += 2) {
+    const pair = [results[i], results[i + 1]];
+    const passed = pair.filter((r) => r.ok);
+    const lost = pair.find((r) => !r.ok);
+    if (passed.length === 1 && lost?.error?.code === code) {
+      good++;
+      continue;
+    }
+    process.exitCode = 1;
+    console.log(
+      `  !! pair ${i / 2 + 1}: ${passed.length} passed, the other: ${lost ? (lost.error?.code ?? lost.status) : "none"}`,
+    );
+  }
+  console.log(`  -> ${good} of ${results.length / 2} pairs: one passed, one ${code}`);
+}

@@ -14,7 +14,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ADMIN, PASSWORD, call, must, print, run, signIn, summary } from "./lib.mjs";
+import { ADMIN, PASSWORD, call, checkPairs, must, print, run, signIn, summary } from "./lib.mjs";
 
 const C = Number(process.env.LOAD_CONCURRENCY ?? 30);
 const STATE = process.env.LOAD_STATE ?? join(tmpdir(), "mhd-load-state.json");
@@ -209,13 +209,7 @@ async function submit() {
     100,
   );
   print(s);
-  console.log(
-    `  -> accepted ${s.requests - s.failed} of ${twice.length} records (expected ${twice.length})`,
-  );
-  for (let i = 0; i < results.length; i += 2) {
-    if (results[i].ok && results[i + 1].ok)
-      console.log(`  !! record ${twice[i / 2].id} accepted twice`);
-  }
+  checkPairs(results, "SUBMISSION_ACTIVE");
   state.submitted = requests;
   save(state);
 }
@@ -255,7 +249,7 @@ async function decide() {
     100,
   );
   print(s);
-  console.log(`  -> passed ${s.requests - s.failed} of ${rest.length} (expected ${rest.length})`);
+  checkPairs(results, "STALE_REQUEST");
 }
 
 async function heavy() {

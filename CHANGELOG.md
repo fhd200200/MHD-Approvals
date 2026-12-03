@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.9] - 2026-12-03
+
 ### Changed
 
 - Faster under load (measured with the load tests in `scripts/load/`; one NocoBase process, 30 requests at once):

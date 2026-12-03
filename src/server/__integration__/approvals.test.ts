@@ -987,6 +987,18 @@ describe("submission rules and security", () => {
     ).toEqual({});
   });
 
+  it("answers nothing about names that are not business collections, even to root", async () => {
+    const root = await w.as("root");
+    for (const collectionName of ["noSuchCollection", "mhdApprovalLocks", "users"]) {
+      const eligibility = await call(root, "eligibility", { collectionName, sourceKey: 1 });
+      expect(eligibility.status, collectionName).toBe(200);
+      expect(eligibility.data).toEqual({ latest: null, processes: [] });
+      const statuses = await call(root, "statuses", { collectionName, sourceKeys: [1] });
+      expect(statuses.status, collectionName).toBe(200);
+      expect(statuses.data).toEqual({});
+    }
+  });
+
   it("applies the role's data scope to submission and reading", async () => {
     const alice = await w.as("alice");
     const aliceOrder = await createOrder(alice, {
@@ -1018,6 +1030,35 @@ describe("submission rules and security", () => {
       })
     ).data as Record<string, unknown>;
     expect(Object.keys(statuses)).toEqual([String(own.id)]);
+  });
+
+  it("leaves out requests whose record was deleted since", async () => {
+    const alice = await w.as("alice");
+    const root = await w.as("root");
+    const order = await createOrder(alice, {
+      code: "PO-gone",
+      total: 1,
+      managerId: w.users.manager.get("id") as number,
+      lines: [{ name: "A", qty: 1 }],
+    });
+    const submitted = await call(alice, "submit", {
+      processId: lineProcessId,
+      sourceKey: order.id,
+    });
+    expect(submitted.status, JSON.stringify(submitted.error)).toBe(200);
+    const sent = submitted.data as { id: number; version: number };
+    const ids = async () =>
+      (
+        (await call(root, "list", { view: "all", pageSize: 100 })).data as Array<{ id: number }>
+      ).map((r) => r.id);
+    expect(await ids()).toContain(sent.id);
+    // Withdrawn: the record is no longer locked, and can be deleted.
+    const withdrawn = await call(alice, "withdraw", { requestId: sent.id, version: sent.version });
+    expect(withdrawn.status, JSON.stringify(withdrawn.error)).toBe(200);
+    const deleted = await root.resource("orders").destroy({ filterByTk: order.id });
+    expect(deleted.status).toBe(200);
+    expect(await ids()).not.toContain(sent.id);
+    expect((await call(root, "get", { requestId: sent.id })).status).toBe(403);
   });
 
   it("lets an auditor list every request without acting on them", async () => {
@@ -1247,6 +1288,10 @@ describe("request numbers and search", () => {
     expect(await search({ search: `#${target.id}` })).toEqual([target.id]);
     expect(await search({ search: "alice" })).toContain(target.id);
     expect(await search({ search: "no such request" })).toEqual([]);
+    // Ignores case; LIKE wildcards are matched as text.
+    expect(await search({ search: "FINDME" })).toEqual([target.id]);
+    expect(await search({ search: "%" })).toEqual([]);
+    expect(await search({ search: "PO_findme" })).toEqual([]);
 
     const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();

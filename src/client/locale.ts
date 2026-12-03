@@ -153,6 +153,8 @@ export const AR: Record<string, string> = {
   "This record has not been submitted for approval.": "لم يُرسَل هذا السجل للاعتماد.",
   Submitted: "تم الإرسال",
   "Submitted again": "أُعيد الإرسال",
+  "Submitted by a workflow": "أُرسل عن طريق Workflow",
+  "Submitted again by a workflow": "أُعيد الإرسال عن طريق Workflow",
   "Approved at {{step}}": "اعتُمد في مرحلة {{step}}",
   "Rejected at {{step}}": "رُفض في مرحلة {{step}}",
   "Items approved at {{step}}: {{count}}": "البنود المعتمدة في مرحلة {{step}}: {{count}}",

@@ -17,6 +17,8 @@ const SYSTEM_COLLECTIONS = new Set([
 const ASSOCIATIONS = new Set(["belongsTo", "hasOne", "hasMany", "belongsToMany", "belongsToArray"]);
 const SINGLE_ASSOCIATIONS = new Set(["belongsTo", "hasOne"]);
 const SENSITIVE_TYPES = new Set(["password"]);
+/** Fields whose values are objects or lists: they cannot be matched by value. */
+const STRUCTURED_TYPES = new Set(["json", "jsonb", "array", "set"]);
 const SENSITIVE_NAME = /(password|passwd|secret|token|salt|hash|apikey|api_key|credential)/i;
 
 /** A business collection created in the Collection Manager with a single primary key. */
@@ -180,10 +182,18 @@ export function validateProcess(db: Database, input: ProcessInput): void {
   }
 }
 
-/** A field of the matrix or the record that can be compared by value: plain, or belongs-to. */
+/**
+ * A field of the matrix or the record that can be compared by value: plain (not JSON or a
+ * list), or belongs-to. A record's JSON value would reach the matrix query as a filter.
+ */
 function requireComparable(collection: Collection, fieldName: string, what: string): Field {
   const field = collection.getField(fieldName);
-  if (!field || isSensitive(field) || (isAssociation(field) && field.type !== "belongsTo")) {
+  if (
+    !field ||
+    isSensitive(field) ||
+    STRUCTURED_TYPES.has(field.type) ||
+    (isAssociation(field) && field.type !== "belongsTo")
+  ) {
     throw new ApprovalError(
       "INVALID_PROCESS",
       `${what} "${fieldName}" must be a plain or many-to-one field of "${collection.name}".`,

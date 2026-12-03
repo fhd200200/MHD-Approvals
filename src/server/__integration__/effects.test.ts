@@ -533,6 +533,15 @@ describe("workflow integration", () => {
       sourceKey: order.id,
     });
     expect(ok.status).toBe("in_review");
+    // The timeline says a workflow submitted it in Alice's name.
+    const view = (await call(await w.as("alice"), "get", { requestId: ok.id })).data as {
+      events: Array<{ type: string; actor: { id: string } | null; data: unknown }>;
+    };
+    expect(view.events[0]).toMatchObject({
+      type: "submitted",
+      actor: { id: idOf(w.users.alice) },
+      data: { via: "workflow" },
+    });
   });
 
   it("submits a record for approval from a workflow node", async () => {

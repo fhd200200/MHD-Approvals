@@ -4,9 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- The requests list ("All" tab and the others) counts and pages in the database. Before, it loaded every matching request to check it, which grew slow with many requests. Requests on collections with a data scope are still checked record by record.
+- No database change: updating the plugin is enough (no `yarn nocobase upgrade` needed).
+
 ### Fixed
 
 - The "Item status" and "Approval status" columns could show an old status after someone else decided: a record approved by another reviewer kept its items "Pending" until the browser page was reloaded. Each table now loads the statuses again when it is opened (they are kept for a few seconds only, so that the cells of one table still share one call).
+
+### Security
+
+- Approval matrix: a record field of type JSON (or a list) could be chosen as a matching field (for example Project = Project). Anyone who could edit the record could then write a value such as `{"$ne": "…"}`, which the matrix query read as a filter: they could submit as an initiator of another project and send the request to its approvers. Such fields are now refused when a process is saved, the editor no longer offers them, and at submission a value that is not text, a number, a boolean or a date matches no row (this also covers processes saved before).
+- `eligibility` and `statuses` answer only for business collections: an internal or unknown collection name returned an error (500) or was looked up.
+- The timeline says when a workflow submitted a request in someone's name ("Submitted by a workflow").
 
 ## [1.0.0-beta.7] - 2026-12-02
 

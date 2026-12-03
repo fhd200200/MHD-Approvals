@@ -90,9 +90,23 @@ function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key
   const data = e.data ?? {};
   switch (e.type) {
     case "submitted":
-      return { ...base, color: "blue", text: "Submitted", params: {} };
-    case "resubmitted":
-      return { ...base, color: "blue", text: "Submitted again", params: {} };
+    case "resubmitted": {
+      // A workflow submits in the initiator's name.
+      const workflow = data.via === "workflow";
+      const again = e.type === "resubmitted";
+      return {
+        ...base,
+        color: "blue",
+        text: workflow
+          ? again
+            ? "Submitted again by a workflow"
+            : "Submitted by a workflow"
+          : again
+            ? "Submitted again"
+            : "Submitted",
+        params: {},
+      };
+    }
     case "decided": {
       const approve = data.decision === "approve";
       const count = Array.isArray(data.itemKeys) ? data.itemKeys.length : 0;

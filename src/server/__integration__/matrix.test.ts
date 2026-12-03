@@ -551,4 +551,106 @@ describe("approval matrix", () => {
     expect(res.status, JSON.stringify(res.error)).toBe(200);
     expect(await stepsOf((res.data as { id: number }).id)).toEqual([["pm", [idOf(w.users.bob)]]]);
   });
+  it("never reads a record's JSON value as a filter of the matrix", async () => {
+    const db = w.app.db;
+    await db.getRepository("collections.fields", "orders").create({
+      values: { name: "site", type: "json", interface: "json" },
+      context: {},
+    });
+    await db.getRepository("collections.fields", "approvalMatrix").create({
+      values: { name: "site", type: "string", interface: "input" },
+      context: {},
+    });
+    const id = (u: keyof World["users"]) => w.users[u].get("id") as number;
+    await db.getRepository("approvalMatrix").createMany({
+      records: [
+        { site: "A", userId: id("bob"), participation: "Initiator", approvalType: "JSON" },
+        { site: "A", userId: id("manager"), participation: "Approver", approvalType: "JSON" },
+      ],
+    });
+    const jsonMatrix = {
+      ...matrix,
+      typeValue: "JSON",
+      activeField: undefined,
+      matches: [{ matrixField: "site", recordField: "site" }],
+      participationField: "participation",
+      initiatorValue: "Initiator",
+    };
+    const root = await w.as("root");
+    const values = {
+      title: "JSON match",
+      collectionName: "orders",
+      mode: "record",
+      titleField: "code",
+      steps: [steps[0]],
+      matrix: jsonMatrix,
+      lockAfterApproval: false,
+    };
+    // Refused when saved: a JSON field cannot be matched by value.
+    const refused = await call(root, "saveProcess", { values });
+    expect(refused.status).toBe(422);
+    expect(refused.error?.message).toMatch(/plain or many-to-one/);
+
+    // A process saved before the check: a crafted value matches no row.
+    const legacy = await db.getRepository("mhdApprovalProcesses").create({
+      values: { ...values, initiators: { userIds: [], roleNames: [] } },
+    });
+    const bob = await w.as("bob");
+    const order = await bob.resource("orders").create({
+      values: { code: "PO-json", total: 1, site: { $ne: "B" } },
+    });
+    const res = await call(bob, "submit", {
+      processId: legacy.get("id"),
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status).toBe(403);
+    expect(res.error?.message).toMatch(/no initiator for this record/);
+  });
+  it("matches a date field by its value", async () => {
+    const db = w.app.db;
+    await db.getRepository("collections.fields", "orders").create({
+      values: { name: "dueOn", type: "date", interface: "datetime" },
+      context: {},
+    });
+    await db.getRepository("collections.fields", "approvalMatrix").create({
+      values: { name: "dueOn", type: "date", interface: "datetime" },
+      context: {},
+    });
+    const due = "2026-12-31T00:00:00.000Z";
+    await db.getRepository("approvalMatrix").create({
+      values: {
+        dueOn: due,
+        userId: w.users.fin1.get("id") as number,
+        approvalType: "DATE",
+        isActive: true,
+      },
+    });
+    const root = await w.as("root");
+    const saved = await call(root, "saveProcess", {
+      values: {
+        title: "By date",
+        collectionName: "orders",
+        mode: "record",
+        titleField: "code",
+        steps: [steps[0]],
+        matrix: {
+          ...matrix,
+          typeValue: "DATE",
+          matches: [{ matrixField: "dueOn", recordField: "dueOn" }],
+        },
+        lockAfterApproval: false,
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+    const alice = await w.as("alice");
+    const order = await alice.resource("orders").create({
+      values: { code: "PO-date", total: 1, dueOn: due },
+    });
+    const res = await call(alice, "submit", {
+      processId: (saved.data as { id: number }).id,
+      sourceKey: (order.body.data as { id: number }).id,
+    });
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    expect(await stepsOf((res.data as { id: number }).id)).toEqual([["m", [idOf(w.users.fin1)]]]);
+  });
 });

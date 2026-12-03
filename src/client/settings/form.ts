@@ -272,6 +272,15 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
   };
 }
 
+/**
+ * Matrix and record fields compared by value: plain fields (not JSON or lists, which the
+ * server refuses) and many-to-one links.
+ */
+export function isComparable(f: Pick<MetadataField, "type" | "target">): boolean {
+  if (f.target) return f.type === "belongsTo";
+  return !["json", "jsonb", "array", "set"].includes(f.type);
+}
+
 /** Fields of a collection that can serve as each setting (the server validates again). */
 export function fieldChoices(fields: MetadataField[]) {
   const scalar = fields.filter((f) => !f.target);

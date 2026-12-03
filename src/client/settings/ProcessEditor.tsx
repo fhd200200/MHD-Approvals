@@ -26,6 +26,7 @@ import {
   emptyForm,
   emptyStep,
   fieldChoices,
+  isComparable,
   toFormValues,
   toProcessInput,
   usesMatrixInitiators,
@@ -492,7 +493,7 @@ function InitiatorsCard({
               allowClear
               style={{ width: 220 }}
               options={matrixFields
-                .filter((f) => !f.target || f.type === "belongsTo")
+                .filter(isComparable)
                 .map((f) => ({ value: f.name, label: `${f.title} (${f.name})` }))}
               onChange={() => form.setFieldValue(["matrix", "initiatorValue"], undefined)}
             />
@@ -571,8 +572,7 @@ function MatrixCard({
   const typeFieldName = Form.useWatch(["matrix", "typeField"], form) as string | undefined;
   const required = [{ required: true, message: t("Required.") }];
   const label = (f: MetadataField) => ({ value: f.name, label: `${f.title} (${f.name})` });
-  const comparable = (list: MetadataField[]) =>
-    list.filter((f) => !f.target || f.type === "belongsTo").map(label);
+  const comparable = (list: MetadataField[]) => list.filter(isComparable).map(label);
   const typeField = matrixFields.find((f) => f.name === typeFieldName);
   return (
     <Card size="small" style={{ marginBottom: 16 }} data-testid="mhd-matrix-card">

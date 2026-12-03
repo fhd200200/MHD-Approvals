@@ -42,10 +42,11 @@ Rules:
 - `get` returns `snapshot: { record, items: [{ key, values }], fields: { record, items } }` — the values captured at submission, limited to the fields and items the reader may view now. A related record (belongs to / has one, when its collection has a title field) is captured as `{ key, title }` and kept only when the reader may read that title field and that related record (its collection's data scope). `fields` lists the values worth showing, in the collection's order: `{ name, title, interface, type, enum? }` for business fields only (no primary key, foreign keys, timestamps, created/updated by or sort fields; the items' link back to the record is left out). `title` is the field's configured title, which may be an i18n template such as `{{t("Name")}}`.
 - `get` returns each step's `reviewers` as `{ id, name, task, tier? }`: `task` is `pending`, `waiting` (a later turn of a `sequence` step), `done`, `cancelled` or `null`; `tier` is the reviewer's turn in a `sequence` step (from 0).
 - `get` returns `itemsField`, the process's line items association (mode `items`; otherwise `null`).
-- `list` returns only requests whose source record the reader can view now; `meta.count` counts only those.
-- `list` `search` matches, ignoring case, the request number (or `#<id>`), the initiator's name, and the title only on requests whose title field the reader may read (a hidden title cannot be probed). `submittedFrom` / `submittedTo` are ISO date-times bounding the submission time.
+- `list` returns only requests whose source record the reader can view now; `meta.count` counts only those. Collections the reader views without a data scope are filtered in the query; records of a collection with a data scope are checked by key.
+- `list` `search` matches, ignoring case, the request number (or `#<id>`), the initiator's name, and the title only on requests whose title field the reader may read (a hidden title cannot be probed). The text is matched as is: `%` and `_` are not wildcards. `submittedFrom` / `submittedTo` are ISO date-times bounding the submission time.
 - `get` and `list` return `number`: the request number from the process's `numberFormat`, or `null` (clients show `#<id>`).
 - `title` is `#<sourceKey>` when the reader may not view the process's title field.
+- `eligibility` and `statuses` answer only for business collections (created in the Collection Manager): for any other name, including internal or unknown ones, they return `{ latest: null, processes: [] }` and `{}`.
 - A user who is not a participant (and has no `listAll`) gets `NOT_FOUND` (404), so the request's existence is not revealed.
 
 ## Administration actions
@@ -112,7 +113,7 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
   }
   ```
 
-  A step with `"fromMatrix": true` takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key), and not initiator rows; in `orderField` order. At most one step of a process may take its reviewers from the matrix (`INVALID_INPUT`): two would get the same people. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`). Processes saved before 1.0.0-beta.7, whose steps chose rows by role (`matrixRoles`, with the matrix's `roleField`), are read as `fromMatrix` steps without the role, by every action including `getProcess` and `listProcesses`; a save stores the new shape.
+  A step with `"fromMatrix": true` takes as reviewers the users of the matrix rows that are of the process's document type (`typeField` = `typeValue`), active (`activeField` true), equal to the record on every `matches` pair (plain values, or a belongs-to field's foreign key; JSON and list fields are refused, and a record value that is not text, a number, a boolean or a date matches no row), and not initiator rows; in `orderField` order. At most one step of a process may take its reviewers from the matrix (`INVALID_INPUT`): two would get the same people. The matrix is read with the system's rights when the request is submitted, and the reviewers are frozen on the request like any other. The fields are checked when the process is saved (`INVALID_PROCESS`). Processes saved before 1.0.0-beta.7, whose steps chose rows by role (`matrixRoles`, with the matrix's `roleField`), are read as `fromMatrix` steps without the role, by every action including `getProcess` and `listProcesses`; a save stores the new shape.
 
   Initiators from the matrix (`participationField` and `initiatorValue`, both or neither): the rows that concern the record (same document type, active, matching fields) whose participation field equals `initiatorValue` list who may submit it, by their user field; any of them may. A record without such a row cannot be submitted (`NOT_ELIGIBLE`). The process's fixed `initiators` are then not used, and these rows never review (only rows with another or no participation value do). `eligibility` checks this per record.
 
@@ -195,7 +196,7 @@ Trigger context (`{{$context.*}}`):
 }
 ```
 
-`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`. To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
+`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`. In a request's own `events` (`get`), a submission made by the workflow node has `data.via: "workflow"`, and the timeline says "Submitted by a workflow". To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
 
 ### Node: Submit for approval (`mhd-approval-submit`)
 

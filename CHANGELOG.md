@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+
+- Backups: the approval data (requests, items, tasks, decisions, timeline and locks) is now in the backup group that is always included ("required"). It was in the optional "log" group, so with the older Backup manager plugin (`backup-restore`), a backup made without logs restored the processes but lost every request, and the records they locked came back unlocked. Only the delivery queue of notifications stays in "log". The NocoBase 2.x Backup manager (`backups`) copies the whole database and was not affected.
+- No database change: updating the plugin is enough (no `yarn nocobase upgrade` needed).
+
 ## [1.0.0-beta.9] - 2026-12-03
 
 ### Changed

@@ -6,13 +6,17 @@ import type { CollectionOptions } from "@nocobase/database";
  * generic REST resources: all access goes through the `mhdApprovals` actions.
  */
 const id = { name: "id", type: "bigInt", autoIncrement: true, primaryKey: true, allowNull: false };
-const base = { autoGenId: false, timestamps: true, dumpRules: { group: "log" as const } };
+/**
+ * Every backup includes the approval data (`required`): the requests, their decisions,
+ * timeline and locks are business records, and a backup without them would restore
+ * records unlocked and their approvals lost. Only the delivery queue is optional (`log`).
+ */
+const base = { autoGenId: false, timestamps: true, dumpRules: "required" as const };
 
 export const COLLECTIONS: CollectionOptions[] = [
   {
     ...base,
     name: "mhdApprovalProcesses",
-    dumpRules: "required",
     fields: [
       id,
       { name: "title", type: "string", allowNull: false },
@@ -104,7 +108,6 @@ export const COLLECTIONS: CollectionOptions[] = [
     ...base,
     // The last sequence value per process and period ("", "2026", "2026-12").
     name: "mhdApprovalCounters",
-    dumpRules: "required",
     fields: [
       id,
       { name: "processId", type: "bigInt", allowNull: false },
@@ -185,7 +188,8 @@ export const COLLECTIONS: CollectionOptions[] = [
   {
     ...base,
     // Side effects (notifications, workflow events) written in the same transaction as
-    // the state change and delivered after commit, with retries.
+    // the state change and delivered after commit, with retries. Not needed in a backup.
+    dumpRules: { group: "log" },
     name: "mhdApprovalOutbox",
     fields: [
       id,

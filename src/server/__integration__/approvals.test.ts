@@ -1,3 +1,4 @@
+import { CollectionGroupManager } from "@nocobase/database";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { call, createOrder, createWorld, idOf, type World } from "./helpers";
 
@@ -112,6 +113,28 @@ describe("process administration", () => {
     expect(res.status).toBe(403);
     const decisions = await root.resource("mhdApprovalDecisions").destroy({ filterByTk: 1 });
     expect(decisions.status).toBe(403);
+  });
+
+  it("puts the approval data in every backup, and only the delivery queue in the optional logs", () => {
+    const groups = Object.fromEntries(
+      [...w.app.db.collections.values()]
+        .filter((c) => c.name.startsWith("mhdApproval"))
+        .map((c) => [
+          c.name,
+          c.options.dumpRules && CollectionGroupManager.unifyDumpRules(c.options.dumpRules)?.group,
+        ]),
+    );
+    expect(groups).toEqual({
+      mhdApprovalProcesses: "required",
+      mhdApprovalRequests: "required",
+      mhdApprovalCounters: "required",
+      mhdApprovalItems: "required",
+      mhdApprovalTasks: "required",
+      mhdApprovalDecisions: "required",
+      mhdApprovalEvents: "required",
+      mhdApprovalLocks: "required",
+      mhdApprovalOutbox: "log",
+    });
   });
 
   it("exposes metadata without sensitive fields", async () => {

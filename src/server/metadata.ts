@@ -155,6 +155,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
   }
   validateMatrix(db, input);
   validateStatusField(source, input);
+  if (input.cancelGuard) cancelGuardBinding(db, input.collectionName, input.cancelGuard);
   for (const step of input.steps) {
     if (step.reviewerField) {
       const { last } = resolvePath(db, input.collectionName, step.reviewerField);
@@ -212,6 +213,39 @@ function validateStatusField(source: Collection, input: ProcessInput): void {
   }
   for (const match of input.matrix?.matches ?? []) used.add(match.recordField);
   if (used.has(name)) fail("is used by the process (title, reviewers, conditions or matrix).");
+}
+
+/**
+ * The cancel guard's collection and the column that holds the record's key: a many-to-one
+ * field of another collection that points to the process's collection by its primary key.
+ * Throws INVALID_PROCESS when the setting does not (or no longer) fit the database.
+ */
+export function cancelGuardBinding(
+  db: Database,
+  sourceName: string,
+  guard: { collectionName: string; field: string },
+): { collection: Collection; foreignKey: string } {
+  const fail = (why: string): never => {
+    throw new ApprovalError("INVALID_PROCESS", `Cancel guard: ${why}`);
+  };
+  const source = db.getCollection(sourceName);
+  const collection = db.getCollection(guard.collectionName);
+  if (!isSourceCollection(source) || !isSourceCollection(collection)) {
+    return fail(`"${guard.collectionName}" is not a collection that can be used.`);
+  }
+  if (collection.name === source.name) fail("choose another collection than the process's.");
+  const field = collection.getField(guard.field);
+  const targetKey = (field?.options.targetKey as string | undefined) ?? primaryKey(source);
+  if (
+    field?.type !== "belongsTo" ||
+    field.target !== source.name ||
+    targetKey !== primaryKey(source)
+  ) {
+    fail(
+      `"${guard.field}" must be a many-to-one field of "${collection.name}" that points to "${source.name}".`,
+    );
+  }
+  return { collection, foreignKey: (field as Field).options.foreignKey as string };
 }
 
 /**

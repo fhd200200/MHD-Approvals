@@ -178,6 +178,12 @@ describe("submissionPolicy", () => {
     [[h({ status: "approved" })], "ALREADY_APPROVED"],
     [[h({ status: "partially_approved" }), h({ id: "r2", sequence: 2 })], "ALREADY_APPROVED"],
     [[h({ status: "in_review" })], "SUBMISSION_ACTIVE"],
+    [[h({ status: "cancelled" })], "ALREADY_CANCELLED"],
+    // Cancelled stays closed even by the original submitter, through the same process.
+    [
+      [h({ status: "cancelled" }), h({ id: "r0", sequence: 0, status: "returned" })],
+      "ALREADY_CANCELLED",
+    ],
   ] as const)("blocks %#", (history, code) => {
     expect(() => submissionPolicy([...history], "u", "p1")).toThrowError(
       expect.objectContaining({ code }),

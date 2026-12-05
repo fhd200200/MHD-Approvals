@@ -309,3 +309,15 @@ export function withdrawRequest(
   const events: EngineEvent[] = [{ type: "withdrawn", actorId }];
   return { state: { ...state, status: "withdrawn" }, events };
 }
+
+/**
+ * Cancels an approved (or partially approved) request. Items keep their statuses: the
+ * history stays as decided. Who may cancel is checked by the server (a capability).
+ */
+export function cancelRequest(state: EngineState, actorId: UserId): Transition {
+  if (state.status !== "approved" && state.status !== "partially_approved") {
+    throw new ApprovalError("NOT_CANCELLABLE", "Only an approved request can be cancelled.");
+  }
+  const events: EngineEvent[] = [{ type: "cancelled", actorId, previousStatus: state.status }];
+  return { state: { ...state, status: "cancelled" }, events };
+}

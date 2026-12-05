@@ -18,7 +18,8 @@ export type SubmitDecision =
  * approval history (across every process).
  *
  * - No history: a new submission.
- * - Any approved / partially approved request blocks forever.
+ * - Any approved / partially approved request blocks forever, and so does a cancelled one
+ *   (it was approved, then cancelled: the record is closed).
  * - An in-review request blocks.
  * - Latest returned / rejected / withdrawn: only its original submitter may
  *   submit again, through the same process; the new request is linked to it.
@@ -31,6 +32,12 @@ export function submissionPolicy(
   if (history.length === 0) return { kind: "new" };
   if (history.some((h) => h.status === "approved" || h.status === "partially_approved")) {
     throw new ApprovalError("ALREADY_APPROVED", "This record has already been approved.");
+  }
+  if (history.some((h) => h.status === "cancelled")) {
+    throw new ApprovalError(
+      "ALREADY_CANCELLED",
+      "This record's approval was cancelled. It cannot be submitted again.",
+    );
   }
   if (history.some((h) => h.status === "in_review")) {
     throw new ApprovalError("SUBMISSION_ACTIVE", "This record is already in review.");

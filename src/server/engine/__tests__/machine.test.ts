@@ -11,6 +11,7 @@ import {
   startRequest,
   waitingReviewers,
   withdrawRequest,
+  cancelRequest,
   type ApprovalErrorCode,
   type EngineState,
   type FrozenStep,
@@ -221,6 +222,36 @@ describe("return and withdraw", () => {
     expect(withdrawRequest(base(), "u", "u").state.status).toBe("withdrawn");
     expectCode(() => withdrawRequest(base(), "x", "u"), "NOT_INITIATOR");
   });
+});
+
+describe("cancel", () => {
+  const approvedState = (status: "approved" | "partially_approved"): EngineState => ({
+    ...startRequest([step("s1", "all", ["1"])], ["a", "b"]),
+    status,
+    items: [
+      { id: "a", status: "approved" },
+      { id: "b", status: status === "approved" ? "approved" : "rejected" },
+    ],
+  });
+
+  it.each(["approved", "partially_approved"] as const)(
+    "cancels a %s request and keeps the items as decided",
+    (status) => {
+      const before = approvedState(status);
+      const t = cancelRequest(before, "x");
+      expect(t.state.status).toBe("cancelled");
+      expect(t.state.items).toEqual(before.items);
+      expect(t.events).toEqual([{ type: "cancelled", actorId: "x", previousStatus: status }]);
+    },
+  );
+
+  it.each(["in_review", "rejected", "returned", "withdrawn", "cancelled"] as const)(
+    "refuses a %s request",
+    (status) => {
+      const s = { ...startRequest([step("s1", "all", ["1"])], ["a"]), status };
+      expectCode(() => cancelRequest(s, "x"), "NOT_CANCELLABLE");
+    },
+  );
 });
 
 describe("sequence agreement", () => {

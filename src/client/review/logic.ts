@@ -1,12 +1,15 @@
 import type { RequestDetail, RequestEvent, RequestStatus } from "../api";
 import { STATUS_TEXT } from "../submit/options";
 
-export type ReviewAction = "approve" | "reject" | "return" | "withdraw";
+export type ReviewAction = "approve" | "reject" | "return" | "withdraw" | "cancel";
 
 /** Actions the reader may take now, from the server's `permissions` (never re-derived). */
 export function availableActions(detail: RequestDetail): ReviewAction[] {
-  if (detail.status !== "in_review") return [];
   const p = detail.permissions;
+  if (detail.status === "approved" || detail.status === "partially_approved") {
+    return p.canCancel ? ["cancel"] : [];
+  }
+  if (detail.status !== "in_review") return [];
   const actions: ReviewAction[] = [];
   if (p.decidableItemKeys.length > 0) actions.push("approve", "reject");
   if (p.canReturn) actions.push("return");
@@ -39,9 +42,9 @@ export function stepTurns(step: RequestDetail["steps"][number]): Turn[] {
     }));
 }
 
-/** Reject and return need a comment (the server enforces it too). */
+/** Reject, return and cancel need a comment (the server enforces it too). */
 export function commentRequired(action: ReviewAction): boolean {
-  return action === "reject" || action === "return";
+  return action === "reject" || action === "return" || action === "cancel";
 }
 
 /**
@@ -63,6 +66,7 @@ export const STATUS_COLOR: Record<RequestStatus, string> = {
   rejected: "error",
   returned: "warning",
   withdrawn: "default",
+  cancelled: "magenta",
 };
 
 export interface TimelineEntry {
@@ -135,6 +139,8 @@ function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key
       return { ...base, color: "orange", text: "Returned for changes", params: {} };
     case "withdrawn":
       return { ...base, color: "gray", text: "Withdrawn", params: {} };
+    case "cancelled":
+      return { ...base, color: "red", text: "Approval cancelled", params: {} };
     case "completed": {
       const status = data.status as RequestStatus;
       return {

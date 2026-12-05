@@ -14,6 +14,7 @@ export const APPROVAL_EVENTS = [
   "returned",
   "withdrawn",
   "completed",
+  "cancelled",
 ] as const;
 export type ApprovalEventType = (typeof APPROVAL_EVENTS)[number];
 
@@ -82,12 +83,14 @@ export function fromEngine(events: EngineEvent[]): ApprovalEvent[] {
         return { type: "returned", data: { stepIndex: event.stepIndex } };
       case "withdrawn":
         return { type: "withdrawn" };
+      case "cancelled":
+        return { type: "cancelled", data: { previousStatus: event.previousStatus } };
     }
   });
 }
 
 /** Notification kinds; the message text is built at delivery time. */
-export type NoticeType = "task_assigned" | "completed" | "returned" | "withdrawn";
+export type NoticeType = "task_assigned" | "completed" | "returned" | "withdrawn" | "cancelled";
 
 export interface NoticePayload extends Data {
   channel: string;
@@ -107,6 +110,8 @@ export interface EmitInput {
   actorId: UserId;
   comment?: string | null;
   changes: TaskChanges;
+  /** Reviewers who decided on the request (told when an approved request is cancelled). */
+  deciders?: string[];
 }
 
 /** Enabled workflows listening to an event of a process (empty without the workflow plugin). */
@@ -171,6 +176,12 @@ export class Effects {
         entries.push(...notice("returned", [info.initiatorId], { comment: input.comment ?? null }));
       } else if (event.type === "withdrawn") {
         entries.push(...notice("withdrawn", input.changes.cancelled));
+      } else if (event.type === "cancelled") {
+        entries.push(
+          ...notice("cancelled", [info.initiatorId, ...(input.deciders ?? [])], {
+            comment: input.comment ?? null,
+          }),
+        );
       }
     }
     return entries;

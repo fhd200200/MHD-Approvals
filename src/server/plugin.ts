@@ -20,6 +20,7 @@ import {
   statusesInput,
   submitInput,
   transitionInput,
+  cancelInput,
 } from "./validation";
 import {
   ApprovalEventTrigger,
@@ -37,6 +38,7 @@ const PARTICIPANT_ACTIONS = [
   "decide",
   "return",
   "withdraw",
+  "cancel",
   "get",
   "list",
   "eligibility",
@@ -146,6 +148,7 @@ export default class MhdApprovalsServer extends Plugin {
         decide: run((a, v) => s.decide(a, parse(decideInput, v))),
         return: run((a, v) => s.returnToInitiator(a, parse(transitionInput, v))),
         withdraw: run((a, v) => s.withdraw(a, parse(transitionInput, v))),
+        cancel: run((a, v) => s.cancel(a, parse(cancelInput, v))),
         get: run((a, v) => s.get(a, parse(getInput, v).requestId)),
         list: run((a, v) => s.list(a, parse(listInput, v))),
         eligibility: run((a, v) => s.eligibility(a, parse(eligibilityInput, v))),
@@ -174,6 +177,10 @@ export default class MhdApprovalsServer extends Plugin {
     this.app.acl.registerSnippet({
       name: "pm.mhd-approvals.listAll",
       actions: [`${RESOURCE}:listAll`],
+    });
+    this.app.acl.registerSnippet({
+      name: "pm.mhd-approvals.cancel",
+      actions: [`${RESOURCE}:cancelApproved`],
     });
 
     this.app.on("afterStart", () => {

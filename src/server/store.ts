@@ -147,12 +147,14 @@ export class ApprovalStore {
     }
 
     const terminal = TERMINAL_STATUSES.includes(after.status);
+    // Finished now: a request leaving review. A cancellation keeps the approval's time.
+    const finished = terminal && before.status === "in_review";
     await request.update(
       {
         status: after.status,
         currentStep: after.currentStep,
         version: (request.get("version") as number) + 1,
-        ...(terminal ? { completedAt: new Date() } : {}),
+        ...(finished ? { completedAt: new Date() } : {}),
       },
       { transaction },
     );
@@ -202,6 +204,13 @@ export class ApprovalStore {
           };
         case "withdrawn":
           return { type: "withdrawn", actorId, comment: comment ?? null };
+        case "cancelled":
+          return {
+            type: "cancelled",
+            actorId,
+            comment: comment ?? null,
+            data: { previousStatus: event.previousStatus },
+          };
       }
     });
     if (rows.length > 0) {
@@ -300,8 +309,10 @@ export class ApprovalStore {
     status: RequestStatus,
     transaction: Transaction,
   ): Promise<void> {
+    // A cancelled request was approved: its record stays as the approval left it (locked
+    // when the process keeps approved records locked, open otherwise).
     const keep =
-      (status === "approved" || status === "partially_approved") &&
+      (status === "approved" || status === "partially_approved" || status === "cancelled") &&
       request.get("lockAfterApproval") === true;
     if (keep) return;
     await this.model("mhdApprovalLocks").destroy({

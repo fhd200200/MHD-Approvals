@@ -23,7 +23,13 @@ const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
   ],
   items: [],
   events: [],
-  permissions: { decidableItemKeys: [], canReturn: false, canWithdraw: false, canResubmit: false },
+  permissions: {
+    decidableItemKeys: [],
+    canReturn: false,
+    canWithdraw: false,
+    canCancel: false,
+    canResubmit: false,
+  },
   snapshot: { record: {}, items: [] },
   ...over,
 });
@@ -50,10 +56,22 @@ describe("availableActions", () => {
     ).toEqual([]);
   });
 
-  it("requires comments for reject and return only", () => {
+  it("offers cancel on an approved request to a reader allowed to cancel", () => {
+    for (const status of ["approved", "partially_approved"] as const) {
+      expect(availableActions(detail({ status, ...perms({ canCancel: true }) }))).toEqual([
+        "cancel",
+      ]);
+    }
+    expect(availableActions(detail({ status: "approved" }))).toEqual([]);
     expect(
-      ["approve", "reject", "return", "withdraw"].map((a) => commentRequired(a as never)),
-    ).toEqual([false, true, true, false]);
+      availableActions(detail({ status: "cancelled", ...perms({ canCancel: true }) })),
+    ).toEqual([]);
+  });
+
+  it("requires comments for reject, return and cancel only", () => {
+    expect(
+      ["approve", "reject", "return", "withdraw", "cancel"].map((a) => commentRequired(a as never)),
+    ).toEqual([false, true, true, false, true]);
   });
 });
 
@@ -144,6 +162,24 @@ describe("timeline", () => {
       ["Submitted by a workflow", "Sara"],
       ["Submitted again by a workflow", "Sara"],
       ["Submitted again", "Sara"],
+    ]);
+  });
+  it("shows a cancellation with who cancelled and why", () => {
+    const d = detail({
+      status: "cancelled",
+      events: [
+        {
+          type: "cancelled",
+          actor: { id: "3", name: "Omar" },
+          stepIndex: null,
+          comment: "Supplier withdrew",
+          data: { previousStatus: "approved" },
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    expect(timeline(d).map((e) => [e.text, e.color, e.actor, e.comment])).toEqual([
+      ["Approval cancelled", "red", "Omar", "Supplier withdrew"],
     ]);
   });
 });

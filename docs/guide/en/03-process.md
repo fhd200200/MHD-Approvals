@@ -85,22 +85,33 @@ On the same page:
 - **Keep the record locked after approval.**
 - **Design the request page:** instead of the built-in page, you design the request page with the UI editor ([details](05-pages.md#request-page)).
 - **Approval status field** (optional): below.
+- **Block cancelling while records exist in** (optional): below.
 - **Enable the process.**
 
 ### Approval status field
 
 When you choose a field here, the plugin writes the record's **latest request status** to it every time it changes. You can then filter, sort, report and set permissions on the status in any table, like any other field.
 
-- **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned` and `withdrawn`. A record without requests keeps the field empty.
+- **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn` and `cancelled`. A record without requests keeps the field empty.
 - **The field:** a single line text or select field of the same collection, that accepts empty values (not required), not used as the title, for reviewers, in conditions or in the approval matrix.
-- **Add an approval status field:** this button creates a select field named `approval_status` with the six statuses as choices, and chooses it. It is created with your own permissions in the collection manager.
-- If a select field lacks some statuses, a warning lists them. The status is still saved, but shown as its raw value.
+- **Add an approval status field:** this button creates a select field named `approval_status` with every status as a choice, and chooses it. It is created with your own permissions in the collection manager.
+- If a select field lacks some statuses (such as a field created before "Cancelled" existed), a warning lists them. The status is still saved, but shown as its raw value. The warning's **Add the missing choices** button adds them to the field with their labels, and keeps the choices it has.
 - **Nobody can change the field by hand**, from the interface, the API or an import. A new record created with a value in the field (a copied or imported record) has the value removed.
 - The status is written together with the decision, and does not change "Last updated at" or "Last updated by". Workflows on "after record updated" in this collection **do run** when the status changes.
 - **Fill for existing records:** this button appears once the process is saved with the field. It writes the latest request status to records that had requests before the setting, leaves records without requests as they are, and runs no workflow.
 - If you change the field to another one or remove it, the values already written stay as they are. If the field is deleted from the collection, decisions go on and the status is no longer written.
 
 > Direct SQL is outside this protection, as it is for record locking.
+
+### Block cancelling while records exist
+
+An approved request can be cancelled ([Cancel an approved request](06-user-guide.md#cancel-an-approved-request)). But if goods were already received against a purchase order, cancelling it could leave the stock wrong. This setting refuses the cancellation while records of another collection point to the record.
+
+- **Choices:** the many-to-one fields of other collections that point to the process's collection, such as the "Purchase order" field of a "Goods receipts" collection.
+- With one or more such records, the cancellation is refused and the error says how many. They are counted **even when the person cancelling cannot see that collection**, and the message shows nothing of them.
+- Every record counts, even a receipt that is itself cancelled.
+- If the collection or the field is deleted after the setting, cancellations are refused until you change the setting.
+- If someone creates a receipt at the very moment someone else cancels, both may succeed. This is rare, and the cancellation workflow can detect it.
 
 ## Page 4: Review
 

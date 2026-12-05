@@ -36,6 +36,12 @@ describe("itemStatusOf", () => {
     expect(itemStatusOf(detail({ status: "withdrawn" }), "lines", 3)?.text).toBe("Withdrawn");
     expect(itemStatusOf(detail({ status: "returned" }), "lines", 1)?.text).toBe("Approved");
   });
+
+  it("shows every item of a cancelled request as cancelled", () => {
+    for (const key of [1, 2, 3]) {
+      expect(itemStatusOf(detail({ status: "cancelled" }), "lines", key)?.text).toBe("Cancelled");
+    }
+  });
 });
 
 describe("RequestCache", () => {

@@ -1,5 +1,6 @@
 import {
   Alert,
+  App,
   Button,
   Card,
   Descriptions,
@@ -16,6 +17,7 @@ import {
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, ApprovalsApi, Metadata, MetadataField, ProcessRow } from "../api";
+import { STATUS_TEXT } from "../submit/options";
 import { NS } from "../locale";
 import { formatNumber, numberFormatError } from "../../shared/numbering";
 import {
@@ -27,6 +29,9 @@ import {
   emptyStep,
   fieldChoices,
   isComparable,
+  missingStatusChoices,
+  statusFieldDefinition,
+  STATUS_FIELD_NAME,
   toFormValues,
   toProcessInput,
   usesMatrixInitiators,
@@ -78,9 +83,18 @@ interface Props {
   process: ProcessRow | null;
   onClose: () => void;
   onSaved: () => void;
+  /** Loads the collections and fields again (after the editor adds a field). */
+  onMetadataChanged?: () => Promise<void>;
 }
 
-export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Props) {
+export function ProcessEditor({
+  api,
+  metadata,
+  process,
+  onClose,
+  onSaved,
+  onMetadataChanged,
+}: Props) {
   const { t } = useTranslation(NS);
   const [form] = Form.useForm<FormValues>();
   const [section, setSection] = useState(0);
@@ -192,6 +206,11 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         </Descriptions.Item>
         <Descriptions.Item label={t("Request number format")}>
           {v.numberFormat?.trim() || "#1, #2…"}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("Approval status field")}>
+          {v.statusField
+            ? (fields.find((f) => f.name === v.statusField)?.title ?? v.statusField)
+            : t("None")}
         </Descriptions.Item>
       </Descriptions>
     );
@@ -445,6 +464,14 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
           >
             <Switch />
           </Form.Item>
+          <StatusFieldSetting
+            api={api}
+            process={process}
+            collectionName={collectionName}
+            fields={fields}
+            options={fieldOptions(choices.statusFields)}
+            onMetadataChanged={onMetadataChanged}
+          />
           <Form.Item name="enabled" label={t("Enable the process")} valuePropName="checked">
             <Switch />
           </Form.Item>
@@ -453,6 +480,143 @@ export function ProcessEditor({ api, metadata, process, onClose, onSaved }: Prop
         <div hidden={section !== 3}>{section === 3 && summary()}</div>
       </Form>
     </Drawer>
+  );
+}
+
+/**
+ * The approval status field: a text or select field of the record that the plugin keeps
+ * set to the latest request's status. The editor can add a ready select field, and fill
+ * the field for records that already have requests.
+ */
+function StatusFieldSetting({
+  api,
+  process,
+  collectionName,
+  fields,
+  options,
+  onMetadataChanged,
+}: {
+  api: ApprovalsApi;
+  process: ProcessRow | null;
+  collectionName: string | undefined;
+  fields: MetadataField[];
+  options: Array<{ value: string; label: string }>;
+  onMetadataChanged?: () => Promise<void>;
+}) {
+  const { t } = useTranslation(NS);
+  const { message, modal } = App.useApp();
+  const form = Form.useFormInstance<FormValues>();
+  const value = Form.useWatch("statusField", form) as string | undefined;
+  const [busy, setBusy] = useState<"create" | "fill" | null>(null);
+  const field = fields.find((f) => f.name === value);
+  const missing = missingStatusChoices(field);
+  const existing = fields.find((f) => f.name === STATUS_FIELD_NAME);
+  const saved = !!process?.statusField && process.statusField === value;
+
+  const create = async () => {
+    if (!collectionName) return;
+    setBusy("create");
+    try {
+      await api.createField(
+        collectionName,
+        statusFieldDefinition(t("Approval status"), (s) => t(STATUS_TEXT[s])),
+      );
+      await onMetadataChanged?.();
+      form.setFieldsValue({ statusField: STATUS_FIELD_NAME });
+      message.success(t("The field was added."));
+    } catch (e) {
+      message.error((e as ApiError).message ?? t("Something went wrong."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const fill = () => {
+    if (!process) return;
+    modal.confirm({
+      title: t("Fill the field for existing records?"),
+      content: t(
+        "Records that already have requests get the status of their latest request. Records without requests are not changed, and no workflow runs.",
+      ),
+      onOk: async () => {
+        setBusy("fill");
+        try {
+          const result = await api.backfillStatus(process.id);
+          message.success(t("{{count}} records updated.", { count: result.updated }));
+        } catch (e) {
+          message.error((e as ApiError).message ?? t("Something went wrong."));
+        } finally {
+          setBusy(null);
+        }
+      },
+    });
+  };
+
+  return (
+    <>
+      <Form.Item
+        name="statusField"
+        label={t("Approval status field")}
+        extra={t(
+          "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn), so that you can filter, sort and report on it. Only the approval process can change it.",
+        )}
+      >
+        <Select
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          placeholder={t("None")}
+          options={options}
+          data-testid="mhd-status-field"
+        />
+      </Form.Item>
+      <Space wrap style={{ marginTop: -12, marginBottom: 16 }}>
+        {!existing && collectionName && (
+          <Button
+            size="small"
+            loading={busy === "create"}
+            onClick={create}
+            data-testid="mhd-create-status-field"
+          >
+            {t("Add an approval status field")}
+          </Button>
+        )}
+        {process && value && (
+          <Button
+            size="small"
+            disabled={!saved}
+            loading={busy === "fill"}
+            onClick={fill}
+            title={saved ? undefined : t("Save the process first.")}
+            data-testid="mhd-fill-status-field"
+          >
+            {t("Fill for existing records")}
+          </Button>
+        )}
+      </Space>
+      {missing.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          data-testid="mhd-status-choices-warning"
+          message={t("This select field has no choice for: {{values}}", {
+            values: missing.join(", "),
+          })}
+          description={t(
+            "The status is still saved, but it is shown as the raw value. Add these choices to the field in the collection manager.",
+          )}
+        />
+      )}
+      {process?.statusField && process.statusField !== value && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={t("The values already written to the previous field stay as they are.")}
+        />
+      )}
+    </>
   );
 }
 

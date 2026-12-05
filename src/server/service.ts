@@ -69,6 +69,7 @@ interface ProcessRow {
   customPage: boolean;
   numberFormat?: string | null;
   matrix?: ProcessMatrix | null;
+  statusField?: string | null;
   enabled: boolean;
   revision: number;
 }
@@ -158,7 +159,9 @@ export class ApprovalService {
     await this.requireChannel(values.notificationChannel);
     const Processes = this.store.model("mhdApprovalProcesses");
     const row = await this.transaction(async (transaction) => {
-      if (id === undefined) return Processes.create({ ...values, revision: 1 }, { transaction });
+      // Optional settings left out of the input are cleared, not kept from the saved row.
+      const row = { ...values, statusField: values.statusField ?? null };
+      if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
       const existing = await Processes.findOne({
         where: { id },
         transaction,
@@ -180,12 +183,22 @@ export class ApprovalService {
         );
       }
       return existing.update(
-        { ...values, revision: (existing.get("revision") as number) + 1 },
+        { ...row, revision: (existing.get("revision") as number) + 1 },
         { transaction },
       );
     });
     await this.onProcessesChanged();
     return plain(row);
+  }
+
+  /** Sets the status field of the records that have requests (see `StatusWriter.backfill`). */
+  async backfillStatus(actor: Actor, id: number) {
+    requireCapability(actor, "configure");
+    const process = processRow(await this.findProcess(id));
+    if (!process.statusField) {
+      throw new ApprovalError("INVALID_PROCESS", "This process has no status field.");
+    }
+    return this.store.status.backfill(id);
   }
 
   async setProcessEnabled(actor: Actor, id: number, enabled: boolean) {
@@ -293,6 +306,22 @@ export class ApprovalService {
       if (binding.items) names.add(binding.items.collectionName);
     }
     return names;
+  }
+
+  /** The status fields of each collection (that only the plugin may write). */
+  async statusFields(transaction?: Transaction): Promise<Map<string, Set<string>>> {
+    const rows = await this.store.model("mhdApprovalProcesses").findAll({
+      where: { statusField: { [Op.ne]: null } },
+      attributes: ["collectionName", "statusField"],
+      ...(transaction ? { transaction } : {}),
+    });
+    const map = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const name = row.get("collectionName") as string;
+      const field = row.get("statusField") as string;
+      map.set(name, (map.get(name) ?? new Set()).add(field));
+    }
+    return map;
   }
 
   /** Loads a process; inside a transaction, `lock` holds its row until commit. */
@@ -551,6 +580,13 @@ export class ApprovalService {
             : []),
           ...(parentLock ? [parentLock] : []),
         ],
+        transaction,
+      );
+      await this.store.status.write(
+        collection.name,
+        sourceKey,
+        process.statusField ?? null,
+        "in_review",
         transaction,
       );
       // A workflow submits in the initiator's name: the timeline says so.

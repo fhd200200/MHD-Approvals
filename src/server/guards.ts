@@ -2,6 +2,7 @@ import type { Database, Model, Transaction } from "@nocobase/database";
 import { Op } from "@nocobase/database";
 import { ApprovalError } from "./engine";
 import { isSourceCollection } from "./metadata";
+import { STATUS_WRITE } from "./status-field";
 import type { ApprovalStore } from "./store";
 
 type Data = Record<string, unknown>;
@@ -20,7 +21,11 @@ interface WriteOptions {
   /** Upsert only: the instance Sequelize built from the values. */
   instance?: Model;
   conflictFields?: string[];
+  /** The plugin's own write of this status field (see `StatusWriter`). */
+  [STATUS_WRITE]?: string;
 }
+
+const NO_FIELDS: ReadonlySet<string> = new Set();
 
 /** A foreign-key column on a collection and the parent collection it points to. */
 interface ParentRef {
@@ -62,11 +67,17 @@ export class LockGuards {
   private readonly marked = new Set<string>();
   private active = false;
   private readonly listeners: Array<[string, Listener]>;
+  /** Status fields per collection: only the plugin writes them. Cached like `bound`. */
+  private fields: { map: Map<string, Set<string>>; at: number } | null = null;
+  private fieldsLoading: Promise<Map<string, Set<string>>> | null = null;
 
   constructor(
     private readonly db: Database,
     private readonly store: ApprovalStore,
     private readonly loadBound: (transaction?: Transaction) => Promise<Set<string>>,
+    private readonly loadStatusFields: (
+      transaction?: Transaction,
+    ) => Promise<Map<string, Set<string>>> = async () => new Map(),
   ) {
     this.listeners = [
       [
@@ -116,6 +127,79 @@ export class LockGuards {
     this.generation++;
     this.bound = null;
     this.loading = null;
+    this.fields = null;
+    this.fieldsLoading = null;
+  }
+
+  /** The status fields of a collection; one load serves concurrent writers (as `reload`). */
+  private async statusFieldsOf(
+    name: string,
+    transaction?: Transaction,
+  ): Promise<ReadonlySet<string>> {
+    if (this.fields && Date.now() - this.fields.at <= BOUND_TTL_MS) {
+      return this.fields.map.get(name) ?? NO_FIELDS;
+    }
+    if (!this.fieldsLoading) {
+      const generation = this.generation;
+      const loading = this.loadStatusFields(transaction)
+        .then((map) => {
+          if (generation === this.generation) this.fields = { map, at: Date.now() };
+          return map;
+        })
+        .finally(() => {
+          if (this.fieldsLoading === loading) this.fieldsLoading = null;
+        });
+      this.fieldsLoading = loading;
+    }
+    return (await this.fieldsLoading).get(name) ?? NO_FIELDS;
+  }
+
+  /**
+   * Status fields: the plugin's own write (marked with `STATUS_WRITE`) may change its field
+   * and nothing else, and passes the lock (true: the write is fully checked). Any other write
+   * may not change a status field; a new record's value is dropped, so that copying a record
+   * or importing one does not fail.
+   */
+  private async checkStatusFields(
+    name: string,
+    instances: Model[],
+    options: WriteOptions,
+  ): Promise<boolean> {
+    const own = options[STATUS_WRITE];
+    if (own) {
+      const ok = instances.every((instance) => {
+        const changed = instance.changed();
+        // `false`: nothing changed.
+        return !instance.isNewRecord && (changed === false || changed.every((f) => f === own));
+      });
+      if (!ok) throw protectedError();
+      return true;
+    }
+    const fields = await this.statusFieldsOf(name, options.transaction);
+    if (fields.size === 0) return false;
+    for (const instance of instances) {
+      for (const field of fields) {
+        if (instance.isNewRecord) {
+          const value = instance.get(field);
+          if (value !== undefined && value !== null) instance.set(field, null);
+        } else if (instance.changed(field)) {
+          throw protectedError(field);
+        }
+      }
+    }
+    return false;
+  }
+
+  /** A write of values (bulk update, upsert, update on duplicate) that sets a status field. */
+  private async requireNoStatusValues(
+    name: string,
+    fieldNames: string[],
+    options: WriteOptions,
+  ): Promise<void> {
+    if (fieldNames.length === 0) return;
+    const fields = await this.statusFieldsOf(name, options.transaction);
+    const field = fieldNames.find((f) => fields.has(f));
+    if (field) throw protectedError(field);
   }
 
   /**
@@ -165,6 +249,7 @@ export class LockGuards {
   private async checkInstance(instance: Model, options: WriteOptions): Promise<void> {
     const name = this.nameOf(instance);
     if (await this.watched(name, options.transaction)) {
+      if (await this.checkStatusFields(name, [instance], options)) return;
       await this.check(name, [instance], options.transaction);
     }
   }
@@ -174,6 +259,8 @@ export class LockGuards {
     if (!first) return;
     const name = this.nameOf(first);
     if (!(await this.watched(name, options.transaction))) return;
+    await this.requireNoStatusValues(name, options.updateOnDuplicate ?? [], options);
+    if (await this.checkStatusFields(name, instances, options)) return;
     // With updateOnDuplicate, "new" instances may overwrite existing rows: check their keys too.
     await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
   }
@@ -181,6 +268,7 @@ export class LockGuards {
   private async checkBulk(options: WriteOptions): Promise<void> {
     const name = options.model?.name;
     if (!name || !options.model || !(await this.watched(name, options.transaction))) return;
+    await this.requireNoStatusValues(name, Object.keys(options.attributes ?? {}), options);
     await this.requireTransaction(name, options.transaction);
     // Current read with row locks: exactly the rows the bulk write is about to change.
     const rows = await options.model.findAll({
@@ -206,6 +294,11 @@ export class LockGuards {
     const model = options.model;
     const name = model?.name;
     if (!name || !model || !(await this.watched(name, options.transaction))) return;
+    await this.requireNoStatusValues(
+      name,
+      Object.keys(values).filter((f) => values[f] !== undefined && values[f] !== null),
+      options,
+    );
     await this.requireTransaction(name, options.transaction);
 
     const keySets: string[][] = [];
@@ -332,6 +425,16 @@ export class LockGuards {
     const locked = await this.store.lockedKeys(name, [...keys, ...markers], transaction);
     if (locked.size > 0) throw lockedError(locked);
   }
+}
+
+function protectedError(field?: string): ApprovalError {
+  return new ApprovalError(
+    "STATUS_FIELD_PROTECTED",
+    field
+      ? `"${field}" is the approval status field: only the approval process can change it.`
+      : "The approval status write may only change the status field.",
+    field ? { field } : undefined,
+  );
 }
 
 function lockedError(locked: Map<string, number>): ApprovalError {

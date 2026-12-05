@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Approval status field: a process can name a single line text or select field of its collection (`statusField`), and the plugin keeps it set to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`), in the same transaction as each change. Tables, filters, reports, permissions and linkage rules can then use the status like any field. The write does not change `updatedAt` or `updatedBy`, passes the record lock, and runs the collection's "after record updated" workflows.
+- Only the plugin can change the field: an update, bulk update or upsert that changes it is refused (`STATUS_FIELD_PROTECTED`), and a new record's value is removed (so that copying or importing records still works).
+- Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with the six statuses as choices, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
+- A field that is deleted from the collection is skipped with a warning in the log: decisions go on.
+
+### Changed
+
+- Database: new `statusField` column on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
+
 ## [1.0.0-beta.10] - 2026-12-04
 
 ### Fixed

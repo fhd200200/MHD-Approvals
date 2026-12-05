@@ -154,6 +154,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
     requireSource(db, field.target as string);
   }
   validateMatrix(db, input);
+  validateStatusField(source, input);
   for (const step of input.steps) {
     if (step.reviewerField) {
       const { last } = resolvePath(db, input.collectionName, step.reviewerField);
@@ -180,6 +181,34 @@ export function validateProcess(db: Database, input: ProcessInput): void {
       }
     }
   }
+}
+
+/**
+ * The status field: a text or select field of the record that nothing else uses. The
+ * plugin owns its value (see `StatusWriter`), so it cannot be a field the process reads.
+ */
+function validateStatusField(source: Collection, input: ProcessInput): void {
+  const name = input.statusField;
+  if (!name) return;
+  const field = source.getField(name);
+  const fail = (why: string) => {
+    throw new ApprovalError("INVALID_PROCESS", `Status field "${name}" ${why}`);
+  };
+  if (!field) fail(`is not a field of "${source.name}".`);
+  const f = field as Field;
+  if (f.type !== "string" || isSensitive(f) || isAssociation(f)) {
+    fail("must be a single line text or select field.");
+  }
+  if (f.options.primaryKey || f.options.unique || name === primaryKey(source)) {
+    fail("cannot be a key or a unique field.");
+  }
+  const used = new Set<string>([input.titleField]);
+  for (const step of input.steps) {
+    if (step.reviewerField) used.add(step.reviewerField.split(".")[0] as string);
+    for (const c of step.conditions) used.add(c.field.split(".")[0] as string);
+  }
+  for (const match of input.matrix?.matches ?? []) used.add(match.recordField);
+  if (used.has(name)) fail("is used by the process (title, reviewers, conditions or matrix).");
 }
 
 /**

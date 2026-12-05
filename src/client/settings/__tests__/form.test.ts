@@ -6,7 +6,10 @@ import {
   emptyStep,
   fieldChoices,
   isComparable,
+  missingStatusChoices,
   operatorsFor,
+  statusFieldDefinition,
+  STATUS_VALUES,
   toFormValues,
   toProcessInput,
 } from "../form";
@@ -334,5 +337,47 @@ describe("isComparable", () => {
       expect(isComparable({ type, target: null })).toBe(false);
     }
     expect(isComparable({ type: "hasMany", target: "lines" })).toBe(false);
+  });
+});
+
+describe("approval status field in the form", () => {
+  it("is sent when chosen and left out when empty", () => {
+    const values = toFormValues({ ...row, statusField: "approval_status" });
+    expect(values.statusField).toBe("approval_status");
+    expect(toProcessInput(values, fields).statusField).toBe("approval_status");
+    expect("statusField" in toProcessInput({ ...values, statusField: undefined }, fields)).toBe(
+      false,
+    );
+    expect(toFormValues({ ...row, statusField: null }).statusField).toBeUndefined();
+  });
+
+  it("offers text and select fields only", () => {
+    expect(fieldChoices(fields).statusFields.map((f) => f.name)).toEqual(["code"]);
+  });
+
+  it("names the statuses a select field has no choice for", () => {
+    const select = {
+      ...field("state", "string"),
+      enum: [
+        { value: "approved", label: "OK" },
+        { value: "rejected", label: "No" },
+      ],
+    };
+    expect(missingStatusChoices(select)).toEqual([
+      "in_review",
+      "partially_approved",
+      "returned",
+      "withdrawn",
+    ]);
+    expect(missingStatusChoices(field("note", "string"))).toEqual([]);
+    expect(missingStatusChoices(undefined)).toEqual([]);
+  });
+
+  it("defines a select field with a labelled choice per status", () => {
+    const def = statusFieldDefinition("Status", (s) => s.toUpperCase());
+    expect(def).toMatchObject({ name: "approval_status", type: "string", interface: "select" });
+    const choices = (def.uiSchema as { enum: Array<{ value: string; label: string }> }).enum;
+    expect(choices.map((c) => c.value)).toEqual([...STATUS_VALUES]);
+    expect(choices[1]).toEqual({ value: "approved", label: "APPROVED" });
   });
 });

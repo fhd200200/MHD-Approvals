@@ -35,6 +35,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "numberFormat", type: "string" },
       // Approval matrix: a collection that lists who reviews what (see ProcessMatrix).
       { name: "matrix", type: "json" },
+      // A field of the record that the plugin keeps set to the latest request's status.
+      { name: "statusField", type: "string" },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
     ],

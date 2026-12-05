@@ -60,6 +60,7 @@ Require the **pm.mhd-approvals.configure** snippet.
 | `saveProcess`       | `id?`, `values` (process definition)                 |
 | `setProcessEnabled` | `id`, `enabled`                                      |
 | `deleteProcess`     | `id` (only when the process has no requests)         |
+| `backfillStatus`    | `id` (a process with a `statusField`)                |
 | `metadata`          | — (collections, fields, users, roles for the editor) |
 
 The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and reading any request whose source record the user can view.
@@ -163,6 +164,13 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - Writes to a collection used by a process must run in a transaction (`TRANSACTION_REQUIRED`); NocoBase's own writes always do.
 - Only collections used by a process (as records or items) are checked; writes to any other collection pass without a query. Each node keeps that list for up to 10 seconds and drops it when a process changes, on every node. A submission adds its collections to the list at once, on every node, so its locks hold even if the process was created moments before on another node.
 - Direct SQL, other data sources, and writes with hooks turned off are not checked.
+
+## Approval status field
+
+- `statusField` (process definition, optional): a single line text or select field of the process's collection. It cannot be the title field, a key or unique field, or a field the process reads (reviewer field, condition, matrix match).
+- The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
+- Any other write through NocoBase that changes a status field is refused with `STATUS_FIELD_PROTECTED` (403): updates, bulk updates, upserts and bulk creates with `updateOnDuplicate`. A new record's value is removed. Sending the value the field already has is not a change.
+- `backfillStatus` (configure capability): for every record that has requests of the processes writing this field, sets the field to its latest request status. Records without requests are left as they are. Written in batches of 500 without hooks (no workflow runs). Result: `{ updated, records }`.
 
 ## Workflow
 

@@ -32,6 +32,8 @@ export interface ProcessRow {
   customPage: boolean;
   numberFormat?: string | null;
   matrix?: ProcessMatrix | null;
+  /** A text or select field of the record that the plugin keeps set to the latest status. */
+  statusField?: string | null;
   enabled: boolean;
   revision: number;
 }
@@ -76,8 +78,10 @@ export type ProcessInput = Omit<
   | "notificationChannel"
   | "numberFormat"
   | "matrix"
+  | "statusField"
 > & {
   numberFormat?: string;
+  statusField?: string;
   matrix?: ProcessMatrix;
   description?: string;
   itemsField?: string;
@@ -267,6 +271,25 @@ export class ApprovalsApi {
     this.call<ProcessRow>("setProcessEnabled", { id, enabled });
   deleteProcess = (id: number) => this.call<{ id: number }>("deleteProcess", { id });
   metadata = () => this.call<Metadata>("metadata");
+  backfillStatus = (id: number) =>
+    this.call<{ updated: number; records: number }>("backfillStatus", { id });
+
+  /**
+   * Adds a field to a collection through NocoBase's collection manager, with the user's own
+   * permissions (the plugin does not create fields for them).
+   */
+  async createField(collectionName: string, values: Record<string, unknown>): Promise<void> {
+    try {
+      await this.client.request({
+        url: `collections/${encodeURIComponent(collectionName)}/fields:create`,
+        method: "post",
+        data: values,
+        skipNotify: true,
+      });
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
 
   eligibility = (collectionName: string, sourceKey: string | number) =>
     this.call<Eligibility>("eligibility", { collectionName, sourceKey });

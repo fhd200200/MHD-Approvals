@@ -84,6 +84,23 @@ export const AR: Record<string, string> = {
   "No notifications": "بدون إشعارات",
   "Reviewers are notified when their step starts; the initiator when the request is completed or returned.":
     "يُشعَر المراجعون عند بدء مرحلتهم، ومقدّم الطلب عند اكتمال الطلب أو إعادته.",
+  "Approval status field": "حقل حالة الاعتماد",
+  None: "لا يوجد",
+  "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn), so that you can filter, sort and report on it. Only the approval process can change it.":
+    "اختياري. حقل نصي أو حقل اختيار في السجل يحمل دائمًا حالة آخر طلب له (in_review، approved، partially_approved، rejected، returned، withdrawn)، لتتمكن من الفلترة والترتيب والتقارير بها. لا يغيّره إلا مسار الاعتماد.",
+  "Add an approval status field": "إضافة حقل حالة الاعتماد",
+  "The field was added.": "تمت إضافة الحقل.",
+  "Fill for existing records": "ملء الحقل للسجلات الحالية",
+  "Save the process first.": "احفظ المسار أولًا.",
+  "Fill the field for existing records?": "ملء الحقل للسجلات الحالية؟",
+  "Records that already have requests get the status of their latest request. Records without requests are not changed, and no workflow runs.":
+    "السجلات التي لها طلبات تأخذ حالة آخر طلب لها. السجلات التي ليس لها طلبات لا تتغير، ولا يعمل أي Workflow.",
+  "{{count}} records updated.": "تم تحديث {{count}} سجل.",
+  "This select field has no choice for: {{values}}": "حقل الاختيار هذا ليس فيه خيار لـ: {{values}}",
+  "The status is still saved, but it is shown as the raw value. Add these choices to the field in the collection manager.":
+    "الحالة تُحفظ رغم ذلك، لكنها تظهر بقيمتها الخام. أضف هذه الخيارات إلى الحقل من إدارة الجداول.",
+  "The values already written to the previous field stay as they are.":
+    "القيم المكتوبة في الحقل السابق تبقى كما هي.",
   "Keep the record locked after approval": "إبقاء السجل مقفلًا بعد الاعتماد",
   "When off, an approved record can be edited again.":
     "عند الإيقاف، يمكن تعديل السجل المعتمد مرة أخرى.",

@@ -1,4 +1,11 @@
-import type { Agreement, MetadataField, ProcessInput, ProcessMatrix, ProcessRow } from "../api";
+import type {
+  Agreement,
+  MetadataField,
+  ProcessInput,
+  ProcessMatrix,
+  ProcessRow,
+  RequestStatus,
+} from "../api";
 
 /** Operators the server accepts for step conditions. */
 export const OPERATORS = [
@@ -48,6 +55,8 @@ export interface FormValues {
   matrix: FormMatrix;
   lockAfterApproval: boolean;
   customPage: boolean;
+  /** The record's field that holds the latest request's status (written by the plugin). */
+  statusField?: string;
   enabled: boolean;
 }
 
@@ -191,6 +200,7 @@ export function toFormValues(row: ProcessRow): FormValues {
       : emptyMatrix(),
     lockAfterApproval: row.lockAfterApproval,
     customPage: row.customPage ?? false,
+    statusField: row.statusField ?? undefined,
     enabled: row.enabled,
   };
 }
@@ -268,6 +278,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     ...(values.numberFormat?.trim() ? { numberFormat: values.numberFormat.trim() } : {}),
     ...(values.useMatrix ? { matrix: toMatrixInput(values.matrix) } : {}),
     customPage: values.customPage,
+    ...(values.statusField ? { statusField: values.statusField } : {}),
     enabled: values.enabled,
   };
 }
@@ -293,6 +304,49 @@ export function fieldChoices(fields: MetadataField[]) {
         ["belongsTo", "belongsToMany", "hasMany", "hasOne"].includes(f.type),
     ),
     conditionFields: scalar,
+    // Text and select fields (the server also refuses fields the process itself uses).
+    statusFields: scalar.filter((f) => f.type === "string"),
+  };
+}
+
+/** The values written to the status field, in order. */
+export const STATUS_VALUES: readonly RequestStatus[] = [
+  "in_review",
+  "approved",
+  "partially_approved",
+  "rejected",
+  "returned",
+  "withdrawn",
+];
+
+/** The name of the status field the editor creates. */
+export const STATUS_FIELD_NAME = "approval_status";
+
+/**
+ * The status values a select field does not offer as choices. They are still stored, but
+ * shown as raw values. A text field (no choices) needs none.
+ */
+export function missingStatusChoices(field: MetadataField | undefined): RequestStatus[] {
+  if (!field?.enum) return [];
+  const offered = new Set(field.enum.map((o) => String(o.value)));
+  return STATUS_VALUES.filter((v) => !offered.has(v));
+}
+
+/** A select field for the collection manager, with a choice (and its label) per status. */
+export function statusFieldDefinition(
+  title: string,
+  label: (status: RequestStatus) => string,
+): Record<string, unknown> {
+  return {
+    name: STATUS_FIELD_NAME,
+    type: "string",
+    interface: "select",
+    uiSchema: {
+      type: "string",
+      title,
+      "x-component": "Select",
+      enum: STATUS_VALUES.map((value) => ({ value, label: label(value) })),
+    },
   };
 }
 

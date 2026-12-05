@@ -37,6 +37,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "matrix", type: "json" },
       // A field of the record that the plugin keeps set to the latest request's status.
       { name: "statusField", type: "string" },
+      // A field of the items (mode "items") that the plugin keeps set to each item's status.
+      { name: "itemStatusField", type: "string" },
       // Cancelling an approved request is refused while records of this collection point
       // to the record through this many-to-one field, e.g. goods receipts of an order.
       { name: "cancelGuard", type: "json" },

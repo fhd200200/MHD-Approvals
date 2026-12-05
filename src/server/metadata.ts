@@ -155,6 +155,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
   }
   validateMatrix(db, input);
   validateStatusField(source, input);
+  validateItemStatusField(db, source, input);
   if (input.cancelGuard) cancelGuardBinding(db, input.collectionName, input.cancelGuard);
   for (const step of input.steps) {
     if (step.reviewerField) {
@@ -182,6 +183,33 @@ export function validateProcess(db: Database, input: ProcessInput): void {
       }
     }
   }
+}
+
+/**
+ * The item status field (mode "items"): a text or select field of the items, nullable, not a
+ * key, a unique field or the items' link to the record.
+ */
+function validateItemStatusField(db: Database, source: Collection, input: ProcessInput): void {
+  const name = input.itemStatusField;
+  if (!name) return;
+  const fail = (why: string): never => {
+    throw new ApprovalError("INVALID_PROCESS", `Item status field "${name}" ${why}`);
+  };
+  if (input.mode !== "items") fail("needs the line items mode.");
+  const link = source.getField(input.itemsField as string);
+  const items = db.getCollection(link?.target as string);
+  if (!items) return fail("needs the items field.");
+  const field = items.getField(name);
+  if (!field) fail(`is not a field of "${items.name}".`);
+  const f = field as Field;
+  if (name === link?.options.foreignKey) fail("cannot be the items' link to the record.");
+  if (f.type !== "string" || isSensitive(f) || isAssociation(f)) {
+    fail("must be a single line text or select field.");
+  }
+  if (f.options.primaryKey || f.options.unique || name === primaryKey(items)) {
+    fail("cannot be a key or a unique field.");
+  }
+  if (f.options.allowNull === false) fail("must accept empty values (it cannot be required).");
 }
 
 /**

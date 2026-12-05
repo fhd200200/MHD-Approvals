@@ -85,6 +85,7 @@ On the same page:
 - **Keep the record locked after approval.**
 - **Design the request page:** instead of the built-in page, you design the request page with the UI editor ([details](05-pages.md#request-page)).
 - **Approval status field** (optional): below.
+- **Item status field** (optional, line items processes only): below.
 - **Block cancelling while records exist in** (optional): below.
 - **Enable the process.**
 
@@ -98,10 +99,30 @@ When you choose a field here, the plugin writes the record's **latest request st
 - If a select field lacks some statuses (such as a field created before "Cancelled" existed), a warning lists them. The status is still saved, but shown as its raw value. The warning's **Add the missing choices** button adds them to the field with their labels, and keeps the choices it has.
 - **Nobody can change the field by hand**, from the interface, the API or an import. A new record created with a value in the field (a copied or imported record) has the value removed.
 - The status is written together with the decision, and does not change "Last updated at" or "Last updated by". Workflows on "after record updated" in this collection **do run** when the status changes.
-- **Fill for existing records:** this button appears once the process is saved with the field. It writes the latest request status to records that had requests before the setting, leaves records without requests as they are, and runs no workflow.
+- **Fill for existing records:** this button appears once the process is saved with the field (or with an item status field). It writes the latest request status to records that had requests before the setting, and each item's status to their items when there is an item status field. Records and items without requests are left as they are, and no workflow runs. One button fills both fields.
 - If you change the field to another one or remove it, the values already written stay as they are. If the field is deleted from the collection, decisions go on and the status is no longer written.
 
 > Direct SQL is outside this protection, as it is for record locking.
+
+### Item status field
+
+In a line items process, you can choose a field of the **items collection** (for example the lines of a purchase order), and the plugin writes **each item's status** to it. You can then filter and report on the items, such as "approved items not received yet", and workflows on the items collection know when an item is approved or rejected.
+
+| Value       | Written when                                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `in_review` | The item was submitted with the request and has no final decision yet.                                                        |
+| `approved`  | The request is completed and the item is approved. An item approved at an earlier step stays `in_review` until the last step. |
+| `rejected`  | The item is rejected, at any step, at once.                                                                                   |
+| `returned`  | The request is returned to the submitter: undecided items only. Rejected items stay `rejected`.                               |
+| `withdrawn` | The submitter withdrew the request: undecided items only.                                                                     |
+| `cancelled` | The approved request is cancelled: all its items.                                                                             |
+
+- An item without a request (added after the request was completed, or of a record never submitted) keeps the field empty. When the record is submitted again, all its items go back to `in_review`.
+- **The field:** a single line text or select field of the items collection, that accepts empty values, is not a key or unique, and is not the field linking the item to the record.
+- **Add an item status field:** creates a select field named `item_approval_status` with the six values as choices, and chooses it. **Add the missing choices** works as for the approval status field.
+- The same protection: nobody can change the field by hand, and a new item created with a value has it removed.
+- The write does not change "Last updated at" or "Last updated by", and workflows on "after record updated" in the items collection **run once for each item** whose status changes.
+- Changing the process to "Whole record", or changing its items field, clears the setting.
 
 ### Block cancelling while records exist
 

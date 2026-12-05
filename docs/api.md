@@ -54,15 +54,15 @@ Rules:
 
 Require the **pm.mhd-approvals.configure** snippet.
 
-| Action              | Values                                               |
-| ------------------- | ---------------------------------------------------- |
-| `listProcesses`     | —                                                    |
-| `getProcess`        | `id`                                                 |
-| `saveProcess`       | `id?`, `values` (process definition)                 |
-| `setProcessEnabled` | `id`, `enabled`                                      |
-| `deleteProcess`     | `id` (only when the process has no requests)         |
-| `backfillStatus`    | `id` (a process with a `statusField`)                |
-| `metadata`          | — (collections, fields, users, roles for the editor) |
+| Action              | Values                                                        |
+| ------------------- | ------------------------------------------------------------- |
+| `listProcesses`     | —                                                             |
+| `getProcess`        | `id`                                                          |
+| `saveProcess`       | `id?`, `values` (process definition)                          |
+| `setProcessEnabled` | `id`, `enabled`                                               |
+| `deleteProcess`     | `id` (only when the process has no requests)                  |
+| `backfillStatus`    | `id` (a process with a `statusField` or an `itemStatusField`) |
+| `metadata`          | — (collections, fields, users, roles for the editor)          |
 
 The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and reading any request whose source record the user can view.
 
@@ -187,7 +187,14 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - `statusField` (process definition, optional): a single line text or select field of the process's collection. It cannot be the title field, a required (non-nullable) field, a key or unique field, or a field the process reads (reviewer field, condition, matrix match).
 - The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`, `cancelled`) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
 - Any other write through NocoBase that changes a status field is refused with `STATUS_FIELD_PROTECTED` (403): updates, bulk updates, upserts and bulk creates with `updateOnDuplicate`. Each is compared with the rows it writes: sending the value a row already has is not a change (for example an import that sends whole rows). A new record created by `create` or a plain `bulkCreate` has its value removed; an upsert or `updateOnDuplicate` that would insert a record with a status is refused.
-- `backfillStatus` (configure capability): for every record that has requests of the processes writing this field, sets the field to its latest request status. Records without requests are left as they are. It goes through the records 500 at a time, so memory stays bounded whatever the size of the history, and writes without hooks (no workflow runs). Each batch locks its records and reads their latest status, so a decision made during the backfill is never overwritten. Result: `{ updated, records }`.
+- `backfillStatus` (configure capability): for every record that has requests of the processes writing this field, sets the field to its latest request status. Records without requests are left as they are. It goes through the records 500 at a time, so memory stays bounded whatever the size of the history, and writes without hooks (no workflow runs). Each batch locks its records and reads their latest status, so a decision made during the backfill is never overwritten. The same action fills the item status field (below). Result: `{ updated, records, items }`: `updated` counts records, `items` items.
+
+## Item status field
+
+- `itemStatusField` (process definition, optional, line items mode only, else `INVALID_PROCESS`): a single line text or select field of the items collection. It cannot be required (non-nullable), a key or unique field, or the foreign key linking the items to the record. A save that leaves it out clears it.
+- The plugin sets each item's field in the transaction of the submission or decision that changes it: `in_review` on submission and while undecided (an item approved at an earlier step included), `rejected` as soon as it is rejected, `approved` when the request is completed, `returned` or `withdrawn` for undecided items when the request is returned or withdrawn, and `cancelled` for every item of a cancelled request. Only the items whose value changes are written, one at a time through the repository, after locking them in key order: "after record updated" workflows run once per changed item, `updatedAt` and `updatedBy` do not change. Deleted items and a deleted field are skipped.
+- The protection is the same as for `statusField` (`STATUS_FIELD_PROTECTED`).
+- `backfillStatus` fills it for the items of each record's latest request, 50 records a batch, without hooks. Each batch locks the items of its records first, the rows a submission or decision locks to write them, so one in progress is never overwritten. Only processes with the same items field are counted. Items without requests are left as they are.
 
 ## Workflow
 

@@ -72,6 +72,7 @@ interface ProcessRow {
   numberFormat?: string | null;
   matrix?: ProcessMatrix | null;
   statusField?: string | null;
+  itemStatusField?: string | null;
   cancelGuard?: { collectionName: string; field: string } | null;
   enabled: boolean;
   revision: number;
@@ -172,6 +173,7 @@ export class ApprovalService {
         numberFormat: values.numberFormat ?? null,
         matrix: values.matrix ?? null,
         statusField: values.statusField ?? null,
+        itemStatusField: values.itemStatusField ?? null,
         cancelGuard: values.cancelGuard ?? null,
       };
       if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
@@ -208,7 +210,7 @@ export class ApprovalService {
   async backfillStatus(actor: Actor, id: number) {
     requireCapability(actor, "configure");
     const process = processRow(await this.findProcess(id));
-    if (!process.statusField) {
+    if (!process.statusField && !process.itemStatusField) {
       throw new ApprovalError("INVALID_PROCESS", "This process has no status field.");
     }
     return this.store.status.backfill(id);
@@ -321,18 +323,22 @@ export class ApprovalService {
     return names;
   }
 
-  /** The status fields of each collection (that only the plugin may write). */
+  /** The status fields of each collection, records' and items' (only the plugin may write them). */
   async statusFields(transaction?: Transaction): Promise<Map<string, Set<string>>> {
     const rows = await this.store.model("mhdApprovalProcesses").findAll({
-      where: { statusField: { [Op.ne]: null } },
-      attributes: ["collectionName", "statusField"],
+      where: {
+        [Op.or]: [{ statusField: { [Op.ne]: null } }, { itemStatusField: { [Op.ne]: null } }],
+      },
       ...(transaction ? { transaction } : {}),
     });
     const map = new Map<string, Set<string>>();
-    for (const row of rows) {
-      const name = row.get("collectionName") as string;
-      const field = row.get("statusField") as string;
+    const add = (name: string, field: string) =>
       map.set(name, (map.get(name) ?? new Set()).add(field));
+    for (const p of rows.map((row) => processRow(row))) {
+      if (p.statusField) add(p.collectionName, p.statusField);
+      if (!p.itemStatusField || !this.db.getCollection(p.collectionName)) continue;
+      const binding = bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined });
+      if (binding.items) add(binding.items.collectionName, p.itemStatusField);
     }
     return map;
   }
@@ -602,6 +608,14 @@ export class ApprovalService {
         "in_review",
         transaction,
       );
+      if (itemsCollection) {
+        await this.store.status.writeItems(
+          itemsCollection,
+          process.itemStatusField ?? null,
+          itemKeys.map((key) => ({ key, status: "in_review" as const })),
+          transaction,
+        );
+      }
       // A workflow submits in the initiator's name: the timeline says so.
       const via = actor ? {} : { via: "workflow" };
       await this.store.model("mhdApprovalEvents").create(

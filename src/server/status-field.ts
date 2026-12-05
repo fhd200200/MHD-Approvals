@@ -14,9 +14,6 @@ interface Logger {
   warn: (message: string, meta?: Record<string, unknown>) => void;
 }
 
-/** Up to this many records are written per transaction when filling existing records. */
-const BACKFILL_BATCH = 500;
-
 /**
  * Keeps a record's status field (a process setting) equal to the status of its latest
  * request. The request tables stay the source of truth; this is a copy for filters,
@@ -24,6 +21,8 @@ const BACKFILL_BATCH = 500;
  */
 export class StatusWriter {
   logger: Logger | null = null;
+  /** Records read and written per batch when filling existing records. */
+  backfillBatch = 500;
 
   constructor(private readonly db: Database) {}
 
@@ -96,34 +95,44 @@ export class StatusWriter {
       attributes: ["id"],
     });
     const processIds = writers.map((p) => p.get("id"));
-    const latestOf = async (keys?: string[], transaction?: Transaction) => {
-      const requests = await this.db.getModel("mhdApprovalRequests").findAll({
-        where: {
-          sourceCollection: collectionName,
-          processId: { [Op.in]: processIds },
-          ...(keys ? { sourceKey: { [Op.in]: keys } } : {}),
-        },
+    const requests = this.db.getModel("mhdApprovalRequests");
+    const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
+    const latestOf = async (keys: string[], transaction: Transaction) => {
+      const rows = await requests.findAll({
+        where: { ...scope, sourceKey: { [Op.in]: keys } },
         attributes: ["id", "sourceKey", "status"],
         order: [["id", "DESC"]],
         raw: true,
-        ...(transaction ? { transaction } : {}),
+        transaction,
       });
       const latest = new Map<string, string>();
-      for (const r of requests as unknown as Array<{ sourceKey: string; status: string }>) {
+      for (const r of rows as unknown as Array<{ sourceKey: string; status: string }>) {
         if (!latest.has(r.sourceKey)) latest.set(r.sourceKey, r.status);
       }
       return latest;
     };
-    const latest = await latestOf();
 
-    // Each batch locks its records, then reads their latest status again: a decision that
-    // committed since the first read wins, and one in progress (it holds its record's row
-    // lock, see `write`) is waited for.
+    // The records with requests, a batch at a time (keyset on the key): memory stays bounded
+    // whatever the size of the history. Each batch locks its records, then reads their latest
+    // status: a decision in progress (it holds its record's row lock, see `write`) is waited
+    // for, and one committed since wins.
     const pk = primaryKey(collection);
-    const keys = [...latest.keys()];
     let updated = 0;
-    for (let i = 0; i < keys.length; i += BACKFILL_BATCH) {
-      const batch = keys.slice(i, i + BACKFILL_BATCH);
+    let records = 0;
+    let after: string | null = null;
+    for (;;) {
+      const page = (await requests.findAll({
+        where: { ...scope, ...(after === null ? {} : { sourceKey: { [Op.gt]: after } }) },
+        attributes: ["sourceKey"],
+        group: ["sourceKey"],
+        order: [["sourceKey", "ASC"]],
+        limit: this.backfillBatch,
+        raw: true,
+      })) as unknown as Array<{ sourceKey: string }>;
+      if (page.length === 0) break;
+      const batch = page.map((r) => r.sourceKey);
+      after = batch[batch.length - 1] as string;
+      records += batch.length;
       updated += await this.db.sequelize.transaction(
         { isolationLevel: SequelizeTransaction.ISOLATION_LEVELS.READ_COMMITTED },
         async (transaction) => {
@@ -156,6 +165,6 @@ export class StatusWriter {
         },
       );
     }
-    return { updated, records: latest.size };
+    return { updated, records };
   }
 }

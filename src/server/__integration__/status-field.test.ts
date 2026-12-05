@@ -526,4 +526,51 @@ describe("status field: review findings", () => {
     ).rejects.toMatchObject({ code: "STATUS_FIELD_PROTECTED" });
     expect(await statusOf(o.id)).toBe("rejected");
   });
+
+  it("a backfill reads and writes in batches, through every record with requests", async () => {
+    const values: Record<string, unknown> = recordValues(w, { title: "Batched" });
+    delete values.statusField;
+    const saved = await call(root, "saveProcess", { values });
+    const id = (saved.data as { id: number }).id;
+    const orders = [];
+    for (const code of ["SF-B1", "SF-B2", "SF-B3", "SF-B4", "SF-B5"]) {
+      const o = await newOrder(code);
+      const r = await submit(id, o.id);
+      // Two requests for some records (the latest one counts).
+      if (code !== "SF-B5") {
+        const back = await act("manager", "return", {
+          requestId: r.id,
+          version: r.version,
+          comment: "Again",
+        });
+        expect(back.status).toBe("returned");
+        if (code === "SF-B1") await submit(id, o.id);
+      }
+      orders.push(o);
+    }
+    expect(
+      (
+        await call(root, "saveProcess", {
+          id,
+          values: { ...values, statusField: "approval_status" },
+        })
+      ).status,
+    ).toBe(200);
+
+    const writer = plugin.service.store.status;
+    writer.backfillBatch = 2;
+    try {
+      const result = await writer.backfill(id);
+      expect(result.records).toBeGreaterThanOrEqual(5);
+    } finally {
+      writer.backfillBatch = 500;
+    }
+    expect(await Promise.all(orders.map((o) => statusOf(o.id)))).toEqual([
+      "in_review",
+      "returned",
+      "returned",
+      "returned",
+      "in_review",
+    ]);
+  });
 });

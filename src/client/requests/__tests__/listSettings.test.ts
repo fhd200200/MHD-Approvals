@@ -54,6 +54,7 @@ describe("bulk decisions", () => {
             decidableItemKeys: [],
             canReturn: false,
             canWithdraw: false,
+            canCancel: false,
             canResubmit: false,
           },
         }),

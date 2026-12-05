@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 
+- Cancel an approved request: users whose role has the new **pm.mhd-approvals.cancel** permission can cancel an approved or partially approved request with a required reason ("Cancel approval" on the request page and in the approval actions block; `cancel` in the API). The request becomes `cancelled`, which is final: the record cannot be submitted again (`ALREADY_CANCELLED`). Items keep their decisions and show "Cancelled"; the record's locks stay as the approval left them. The timeline records who cancelled and why, the submitter and the reviewers who decided are notified, the status field becomes `cancelled`, and workflows can listen to the new `cancelled` approval event (for example to release stock).
+- Process setting "Block cancelling while records exist in" (`cancelGuard`): a many-to-one field of another collection, such as goods receipts of a purchase order. While any such record points to the record, cancelling is refused (`CANCEL_BLOCKED`). They are counted whatever the user may see, and only the count is told.
+- Process editor: "Add the missing choices" adds the statuses a select status field lacks (such as "Cancelled" on a field created earlier), keeping its other choices.
+
 - Approval status field: a process can name a single line text or select field of its collection (`statusField`), and the plugin keeps it set to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`), in the same transaction as each change. Tables, filters, reports, permissions and linkage rules can then use the status like any field. The write does not change `updatedAt` or `updatedBy`, passes the record lock, and runs the collection's "after record updated" workflows.
 - Only the plugin can change the field: an update, bulk update or upsert that changes it is refused (`STATUS_FIELD_PROTECTED`), and a new record's value is removed (so that copying or importing records still works).
 - Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with the six statuses as choices, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
@@ -17,7 +21,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
-- Database: new `statusField` column on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
+- Database: new `statusField` and `cancelGuard` columns on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
 
 ## [1.0.0-beta.10] - 2026-12-04
 

@@ -85,3 +85,22 @@ The submitter can follow their requests in the **Submitted by me** tab:
 - **Return for changes:** the reviewer whose turn it is sends the request back to the submitter with a reason. The record opens for editing. After the submitter edits it, they submit it again with **Submit for approval**. A new request is created, linked to the old one, with the same number, and it starts from the first step.
 - **Withdraw:** the submitter can withdraw the request while it is in review. The reviewers who were notified get a notification that it was withdrawn.
 - A record that was **approved** cannot be submitted again.
+
+## Cancel an approved request
+
+If a request was approved and then has to be cancelled (for example the supplier withdrew from the purchase order), someone with the **Cancel approved requests** permission can cancel it ([permissions](07-notifications-workflow.md#permissions)):
+
+1. Open the request page, or the approval actions in the record's popup.
+2. Click **Cancel approval**.
+3. Enter the reason (required), and confirm.
+
+After cancelling:
+
+- The request's status becomes **Cancelled**, and all its items show **Cancelled**. The decisions stay in the timeline as they were, with an "Approval cancelled" event naming who cancelled and why.
+- **Cancelling is final:** the record cannot be submitted for approval again. To redo the work, create a new record.
+- The record stays locked if the process has "Keep the record locked after approval", and open if it does not.
+- The approval status field (if the process has one) becomes `cancelled`.
+- The submitter and the reviewers who decided are notified, and workflows on the "Approval cancelled" event run. That is where you return stock or reverse entries: the plugin does not touch other collections.
+- If the process has **Block cancelling while records exist in** a collection such as goods receipts, and the record has records there, the cancellation is refused ([the setting](03-process.md#block-cancelling-while-records-exist)).
+
+Only approved requests can be cancelled. A request still in review is withdrawn or rejected instead.

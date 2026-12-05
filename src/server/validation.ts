@@ -95,6 +95,8 @@ export const processInput = z
       }),
     /** A text or select field of the record that holds the latest request's status. */
     statusField: name.optional(),
+    /** Refuse cancelling an approved request while records of this collection point to it. */
+    cancelGuard: z.object({ collectionName: name, field: name }).strict().optional(),
     enabled: z.boolean().default(true),
   })
   .strict()
@@ -161,6 +163,14 @@ export const transitionInput = z
   })
   .strict();
 
+export const cancelInput = z
+  .object({
+    requestId: recordId,
+    version: z.number().int().positive(),
+    reason: comment,
+  })
+  .strict();
+
 export const getInput = z.object({ requestId: recordId }).strict();
 
 export const listInput = z
@@ -175,9 +185,10 @@ export const listInput = z
           "rejected",
           "returned",
           "withdrawn",
+          "cancelled",
         ]),
       )
-      .max(6)
+      .max(7)
       .optional(),
     processId: recordId.optional(),
     // Matches the request number, the title (where the reader may see it) and the

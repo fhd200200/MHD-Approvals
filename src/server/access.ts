@@ -27,12 +27,18 @@ function can(actor: Actor, resource: string, action: string) {
     { params?: { filter?: Data; fields?: string[] } } | null | undefined;
 }
 
-/** True when the actor's roles grant one of the plugin's snippets (configure / listAll). */
-export function hasCapability(actor: Actor, capability: "configure" | "listAll"): boolean {
+/**
+ * The plugin's capabilities, each granted by a snippet: configure, listAll, and
+ * cancelApproved (cancel approved requests). They are actions no role is given otherwise.
+ */
+export type Capability = "configure" | "listAll" | "cancelApproved";
+
+/** True when the actor's roles grant one of the plugin's snippets. */
+export function hasCapability(actor: Actor, capability: Capability): boolean {
   return !!can(actor, RESOURCE, capability);
 }
 
-export function requireCapability(actor: Actor, capability: "configure" | "listAll"): void {
+export function requireCapability(actor: Actor, capability: Capability): void {
   if (!hasCapability(actor, capability)) {
     throw new ApprovalError("FORBIDDEN", "You do not have permission to do this.");
   }

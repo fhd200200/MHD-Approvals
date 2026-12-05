@@ -86,8 +86,8 @@ export const AR: Record<string, string> = {
     "يُشعَر المراجعون عند بدء مرحلتهم، ومقدّم الطلب عند اكتمال الطلب أو إعادته.",
   "Approval status field": "حقل حالة الاعتماد",
   None: "لا يوجد",
-  "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn), so that you can filter, sort and report on it. Only the approval process can change it.":
-    "اختياري. حقل نصي أو حقل اختيار في السجل يحمل دائمًا حالة آخر طلب له (in_review، approved، partially_approved، rejected، returned، withdrawn)، لتتمكن من الفلترة والترتيب والتقارير بها. لا يغيّره إلا مسار الاعتماد.",
+  "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.":
+    "اختياري. حقل نصي أو حقل اختيار في السجل يحمل دائمًا حالة آخر طلب له (in_review، approved، partially_approved، rejected، returned، withdrawn، cancelled)، لتتمكن من الفلترة والترتيب والتقارير بها. لا يغيّره إلا مسار الاعتماد.",
   "Add an approval status field": "إضافة حقل حالة الاعتماد",
   "The field was added.": "تمت إضافة الحقل.",
   "Fill for existing records": "ملء الحقل للسجلات الحالية",
@@ -97,8 +97,13 @@ export const AR: Record<string, string> = {
     "السجلات التي لها طلبات تأخذ حالة آخر طلب لها. السجلات التي ليس لها طلبات لا تتغير، ولا يعمل أي Workflow.",
   "{{count}} records updated.": "تم تحديث {{count}} سجل.",
   "This select field has no choice for: {{values}}": "حقل الاختيار هذا ليس فيه خيار لـ: {{values}}",
-  "The status is still saved, but it is shown as the raw value. Add these choices to the field in the collection manager.":
-    "الحالة تُحفظ رغم ذلك، لكنها تظهر بقيمتها الخام. أضف هذه الخيارات إلى الحقل من إدارة الجداول.",
+  "The status is still saved, but it is shown as the raw value. Add the missing choices with the button, or in the collection manager.":
+    "الحالة تُحفظ رغم ذلك، لكنها تظهر بقيمتها الخام. أضف الخيارات الناقصة بالزر، أو من إدارة الجداول.",
+  "Add the missing choices": "إضافة الخيارات الناقصة",
+  "The choices were added.": "تمت إضافة الخيارات.",
+  "Block cancelling while records exist in": "منع الإلغاء عند وجود سجلات في",
+  "Optional. Cancelling an approved request is refused while records of this collection point to the record, e.g. goods receipts of a purchase order. Lists the many-to-one fields of other collections that point to this collection.":
+    "اختياري. يُرفض إلغاء الطلب المعتمد ما دامت هناك سجلات في هذا الجدول مرتبطة بالسجل، مثل استلامات أمر الشراء. تظهر هنا حقول العلاقة (ينتمي إلى) في الجداول الأخرى التي تشير إلى هذا الجدول.",
   "The values already written to the previous field stay as they are.":
     "القيم المكتوبة في الحقل السابق تبقى كما هي.",
   "Keep the record locked after approval": "إبقاء السجل مقفلًا بعد الاعتماد",
@@ -141,6 +146,13 @@ export const AR: Record<string, string> = {
   Rejected: "مرفوض",
   Returned: "معاد للتعديل",
   Withdrawn: "مسحوب",
+  Cancelled: "ملغي",
+  "Approval cancelled": "تم إلغاء الاعتماد",
+  "Cancel approval": "إلغاء الاعتماد",
+  "Cancelling is final: the record cannot be submitted for approval again. Enter the reason.":
+    "الإلغاء نهائي: لن يمكن إرسال السجل للاعتماد مرة أخرى. اكتب السبب.",
+  "This record's approval was cancelled. It cannot be submitted again.":
+    "تم إلغاء اعتماد هذا السجل، ولا يمكن إرساله مرة أخرى.",
   "You are not allowed to submit with this process.": "غير مسموح لك بالإرسال عبر هذا المسار.",
   "This record has already been approved.": "هذا السجل معتمد بالفعل.",
   "This record is already in review.": "هذا السجل قيد المراجعة بالفعل.",
@@ -272,8 +284,8 @@ export const AR: Record<string, string> = {
   "Enter a value.": "أدخل قيمة.",
   // Workflow
   "Approval event": "حدث اعتماد",
-  "Runs after an approval is submitted, decided, returned, withdrawn or completed.":
-    "يعمل بعد إرسال طلب اعتماد أو اتخاذ قرار فيه أو إرجاعه أو سحبه أو اكتماله.",
+  "Runs after an approval is submitted, decided, returned, withdrawn, completed or cancelled.":
+    "يعمل بعد إرسال طلب اعتماد أو اتخاذ قرار فيه أو إرجاعه أو سحبه أو اكتماله أو إلغاء اعتماده.",
   "Submits a record to an approval process.": "يرسل سجلًا إلى مسار اعتماد.",
   "Leave empty to run for every process.": "اتركه فارغًا ليعمل مع كل المسارات.",
   "All processes": "كل المسارات",

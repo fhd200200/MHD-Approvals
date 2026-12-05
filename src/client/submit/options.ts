@@ -8,6 +8,7 @@ export const STATUS_TEXT: Record<RequestStatus, string> = {
   rejected: "Rejected",
   returned: "Returned",
   withdrawn: "Withdrawn",
+  cancelled: "Cancelled",
 };
 
 /** English text (also the translation key) for why a process cannot be used. */
@@ -17,6 +18,8 @@ export function reasonText(code: string | null): string {
       return "You are not allowed to submit with this process.";
     case "ALREADY_APPROVED":
       return "This record has already been approved.";
+    case "ALREADY_CANCELLED":
+      return "This record's approval was cancelled. It cannot be submitted again.";
     case "SUBMISSION_ACTIVE":
       return "This record is already in review.";
     case "RESUBMIT_NOT_ALLOWED":
@@ -29,7 +32,7 @@ export function reasonText(code: string | null): string {
 }
 
 /** Reasons about the record itself rather than one process, most important first. */
-const RECORD_REASONS = ["ALREADY_APPROVED", "SUBMISSION_ACTIVE"];
+const RECORD_REASONS = ["ALREADY_CANCELLED", "ALREADY_APPROVED", "SUBMISSION_ACTIVE"];
 
 export interface SubmitChoices {
   /** Processes the user can submit with. */

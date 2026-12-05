@@ -24,6 +24,7 @@ import {
   submissionPolicy,
   userIdsFrom,
   withdrawRequest,
+  cancelRequest,
   type EngineState,
   type FrozenStep,
   type HistoryEntry,
@@ -34,6 +35,7 @@ import {
 import {
   appendsFor,
   bindingOf,
+  cancelGuardBinding,
   isAssociation,
   isSensitive,
   isSourceCollection,
@@ -70,6 +72,7 @@ interface ProcessRow {
   numberFormat?: string | null;
   matrix?: ProcessMatrix | null;
   statusField?: string | null;
+  cancelGuard?: { collectionName: string; field: string } | null;
   enabled: boolean;
   revision: number;
 }
@@ -169,6 +172,7 @@ export class ApprovalService {
         numberFormat: values.numberFormat ?? null,
         matrix: values.matrix ?? null,
         statusField: values.statusField ?? null,
+        cancelGuard: values.cancelGuard ?? null,
       };
       if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
       const existing = await Processes.findOne({
@@ -644,7 +648,9 @@ export class ApprovalService {
     return (
       request.get("initiatorId") === actor.userId ||
       taskUserIds.has(actor.userId) ||
-      hasCapability(actor, "listAll")
+      hasCapability(actor, "listAll") ||
+      // Whoever may cancel approved requests opens them (the record must still be visible).
+      hasCapability(actor, "cancelApproved")
     );
   }
 
@@ -803,6 +809,78 @@ export class ApprovalService {
       );
       return this.summary(request);
     });
+  }
+
+  /**
+   * Cancels an approved request (the `cancelApproved` capability, with a reason). The record
+   * cannot be submitted again; its locks stay as the approval left them.
+   */
+  async cancel(actor: Actor, input: { requestId: number; version: number; reason: string }) {
+    requireCapability(actor, "cancelApproved");
+    if (!input.reason) {
+      throw new ApprovalError("COMMENT_REQUIRED", "Enter a reason for the cancellation.");
+    }
+    return this.transaction(async (transaction) => {
+      const { request, state } = await this.open(
+        actor,
+        input.requestId,
+        input.version,
+        transaction,
+      );
+      const transition = cancelRequest(state, actor.userId);
+      await this.requireNothingGuarded(request, transaction);
+      const changes = await this.store.persist(
+        request,
+        state,
+        transition,
+        actor.userId,
+        input.reason,
+        transaction,
+      );
+      await this.effects?.emit(
+        {
+          request,
+          events: fromEngine(transition.events),
+          actorId: actor.userId,
+          comment: input.reason,
+          changes,
+          deciders: [...new Set(state.decisions.map((d) => d.reviewerId))],
+        },
+        transaction,
+      );
+      return this.summary(request);
+    });
+  }
+
+  /**
+   * The process's cancel guard: no record of its collection may point to this record. Counted
+   * without the actor's permissions (they may not see that collection) and only the count is
+   * told. A guard that no longer fits the database refuses the cancellation.
+   */
+  private async requireNothingGuarded(request: Model, transaction: Transaction): Promise<void> {
+    const process = await this.store.model("mhdApprovalProcesses").findOne({
+      where: { id: request.get("processId") },
+      attributes: ["cancelGuard"],
+      transaction,
+    });
+    const guard = process?.get("cancelGuard") as ProcessRow["cancelGuard"];
+    if (!guard) return;
+    const { collection, foreignKey } = cancelGuardBinding(
+      this.db,
+      request.get("sourceCollection") as string,
+      guard,
+    );
+    const count = await collection.model.count({
+      where: { [foreignKey]: request.get("sourceKey") },
+      transaction,
+    });
+    if (count > 0) {
+      throw new ApprovalError(
+        "CANCEL_BLOCKED",
+        `This approval cannot be cancelled: ${count} record(s) of "${collection.name}" point to this record.`,
+        { count, collectionName: collection.name },
+      );
+    }
   }
 
   private summary(request: Model) {
@@ -1283,6 +1361,9 @@ export class ApprovalService {
       decidableItemKeys: decidableItems(state, actor.userId),
       canReturn: isReviewer(state, actor.userId),
       canWithdraw: isInitiator && state.status === "in_review",
+      canCancel:
+        (state.status === "approved" || state.status === "partially_approved") &&
+        hasCapability(actor, "cancelApproved"),
       canResubmit,
     };
   }

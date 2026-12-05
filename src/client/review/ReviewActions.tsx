@@ -22,6 +22,7 @@ const ACTION_TEXT: Record<ReviewAction, string> = {
   reject: "Reject",
   return: "Return for changes",
   withdraw: "Withdraw",
+  cancel: "Cancel approval",
 };
 
 /** Runs one approval action on a request, with the comment, and reports the outcome. */
@@ -41,6 +42,8 @@ export async function runAction(
       return api.returnToInitiator(request.id, request.version, text ?? "");
     case "withdraw":
       return api.withdraw(request.id, request.version, text);
+    case "cancel":
+      return api.cancel(request.id, request.version, text ?? "");
   }
 }
 
@@ -76,7 +79,7 @@ export function ActionDialog({
       okText={action ? t(ACTION_TEXT[action]) : ""}
       cancelText={t("Cancel")}
       okButtonProps={{
-        danger: action === "reject",
+        danger: action === "reject" || action === "cancel",
         disabled: required && comment.trim() === "",
         loading: busy,
         "data-testid": "mhd-action-confirm",
@@ -104,6 +107,15 @@ export function ActionDialog({
       destroyOnClose
     >
       <Space direction="vertical" style={{ width: "100%" }}>
+        {action === "cancel" && (
+          <Alert
+            type="warning"
+            showIcon
+            message={t(
+              "Cancelling is final: the record cannot be submitted for approval again. Enter the reason.",
+            )}
+          />
+        )}
         {count !== undefined && <span>{t("Items: {{count}}", { count })}</span>}
         <Input.TextArea
           rows={3}
@@ -199,7 +211,7 @@ export function ReviewActions({
             <Button
               key={a}
               type={a === "approve" ? "primary" : "default"}
-              danger={a === "reject"}
+              danger={a === "reject" || a === "cancel"}
               onClick={() => setAction(a)}
               data-testid={`mhd-action-${a}`}
             >

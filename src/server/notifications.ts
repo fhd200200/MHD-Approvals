@@ -56,6 +56,13 @@ export function noticeMessage(
             title: `Withdrawn: ${ref}`,
             content: "No action is needed from you on this request anymore.",
           };
+    case "cancelled":
+      return lang === "ar"
+        ? { title: `تم إلغاء الاعتماد: ${ref}`, content: comment || "أُلغي اعتماد هذا الطلب." }
+        : {
+            title: `Approval cancelled: ${ref}`,
+            content: comment || "The approval of this request was cancelled.",
+          };
   }
 }
 

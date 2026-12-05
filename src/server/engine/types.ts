@@ -55,7 +55,13 @@ export interface FrozenStep {
 export type ItemStatus = "pending" | "approved" | "rejected";
 
 export type RequestStatus =
-  "in_review" | "approved" | "partially_approved" | "rejected" | "returned" | "withdrawn";
+  | "in_review"
+  | "approved"
+  | "partially_approved"
+  | "rejected"
+  | "returned"
+  | "withdrawn"
+  | "cancelled";
 
 export const TERMINAL_STATUSES: readonly RequestStatus[] = [
   "approved",
@@ -63,6 +69,7 @@ export const TERMINAL_STATUSES: readonly RequestStatus[] = [
   "rejected",
   "returned",
   "withdrawn",
+  "cancelled",
 ];
 
 export type DecisionKind = "approve" | "reject";
@@ -98,7 +105,8 @@ export type EngineEvent =
   | { type: "advanced"; fromStep: number; toStep: number }
   | { type: "completed"; status: "approved" | "partially_approved" | "rejected" }
   | { type: "returned"; stepIndex: number; reviewerId: UserId }
-  | { type: "withdrawn"; actorId: UserId };
+  | { type: "withdrawn"; actorId: UserId }
+  | { type: "cancelled"; actorId: UserId; previousStatus: "approved" | "partially_approved" };
 
 export interface Transition {
   state: EngineState;

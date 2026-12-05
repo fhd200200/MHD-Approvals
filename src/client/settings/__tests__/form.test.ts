@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MetadataField, ProcessRow } from "../../api";
 import {
+  cancelGuardChoices,
   defaultChannel,
   emptyForm,
   emptyStep,
@@ -368,6 +369,7 @@ describe("approval status field in the form", () => {
       "partially_approved",
       "returned",
       "withdrawn",
+      "cancelled",
     ]);
     expect(missingStatusChoices(field("note", "string"))).toEqual([]);
     expect(missingStatusChoices(undefined)).toEqual([]);
@@ -379,5 +381,40 @@ describe("approval status field in the form", () => {
     const choices = (def.uiSchema as { enum: Array<{ value: string; label: string }> }).enum;
     expect(choices.map((c) => c.value)).toEqual([...STATUS_VALUES]);
     expect(choices[1]).toEqual({ value: "approved", label: "APPROVED" });
+  });
+});
+
+describe("cancel guard in the form", () => {
+  const collections = [
+    { name: "orders", title: "Orders", fields: [field("customer", "belongsTo", "customers")] },
+    {
+      name: "receipts",
+      title: "Receipts",
+      fields: [
+        field("order", "belongsTo", "orders"),
+        field("orders", "belongsToMany", "orders"),
+        field("note", "string"),
+      ],
+    },
+    { name: "returns", title: "Returns", fields: [field("order", "belongsTo", "orders")] },
+  ];
+
+  it("offers the many-to-one fields of other collections that point to the collection", () => {
+    expect(cancelGuardChoices(collections, "orders").map((c) => c.value)).toEqual([
+      "receipts.order",
+      "returns.order",
+    ]);
+    expect(cancelGuardChoices(collections, undefined)).toEqual([]);
+  });
+
+  it("goes to the server as collection and field, and back", () => {
+    const form = { ...emptyForm(), collectionName: "orders", titleField: "code" };
+    form.steps[0]!.reviewerIds = ["1"];
+    const input = toProcessInput({ ...form, cancelGuard: "receipts.order" }, fields);
+    expect(input.cancelGuard).toEqual({ collectionName: "receipts", field: "order" });
+    expect(toProcessInput(form, fields)).not.toHaveProperty("cancelGuard");
+    const row = { ...input, id: 1, revision: 1 } as unknown as ProcessRow;
+    expect(toFormValues(row).cancelGuard).toBe("receipts.order");
+    expect(toFormValues({ ...row, cancelGuard: null }).cancelGuard).toBeUndefined();
   });
 });

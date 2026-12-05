@@ -17,7 +17,8 @@ const ITEM: Record<string, ItemStatusView> = {
 /**
  * The status of one line item of a request, or null when the row is not one of its
  * items (another collection, a whole-record request, an item added since). While the
- * request is returned or withdrawn, undecided items show that instead of "Pending".
+ * request is returned or withdrawn, undecided items show that instead of "Pending"; once
+ * it is cancelled, every item shows "Cancelled" (their decisions stay in the history).
  */
 export function itemStatusOf(
   detail: RequestDetail | null | undefined,
@@ -30,6 +31,7 @@ export function itemStatusOf(
   }
   const item = detail.items.find((i) => String(i.key) === String(itemKey));
   if (!item) return null;
+  if (detail.status === "cancelled") return { text: "Cancelled", color: "magenta" };
   if (item.status === "pending" && detail.status === "returned") {
     return { text: "Returned", color: "warning" };
   }

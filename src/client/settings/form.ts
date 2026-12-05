@@ -1,5 +1,6 @@
 import type {
   Agreement,
+  CancelGuard,
   MetadataField,
   ProcessInput,
   ProcessMatrix,
@@ -57,6 +58,8 @@ export interface FormValues {
   customPage: boolean;
   /** The record's field that holds the latest request's status (written by the plugin). */
   statusField?: string;
+  /** Cancel guard as "collection.field" (names have no dots), see `cancelGuardChoices`. */
+  cancelGuard?: string;
   enabled: boolean;
 }
 
@@ -201,6 +204,9 @@ export function toFormValues(row: ProcessRow): FormValues {
     lockAfterApproval: row.lockAfterApproval,
     customPage: row.customPage ?? false,
     statusField: row.statusField ?? undefined,
+    cancelGuard: row.cancelGuard
+      ? `${row.cancelGuard.collectionName}.${row.cancelGuard.field}`
+      : undefined,
     enabled: row.enabled,
   };
 }
@@ -279,6 +285,7 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     ...(values.useMatrix ? { matrix: toMatrixInput(values.matrix) } : {}),
     customPage: values.customPage,
     ...(values.statusField ? { statusField: values.statusField } : {}),
+    ...(values.cancelGuard ? { cancelGuard: parseCancelGuard(values.cancelGuard) } : {}),
     enabled: values.enabled,
   };
 }
@@ -309,6 +316,33 @@ export function fieldChoices(fields: MetadataField[]) {
   };
 }
 
+/** The form's "collection.field" cancel guard as the server takes it. */
+export function parseCancelGuard(value: string): CancelGuard {
+  const dot = value.indexOf(".");
+  return { collectionName: value.slice(0, dot), field: value.slice(dot + 1) };
+}
+
+/**
+ * Cancel guard choices: many-to-one fields of other collections that point to the process's
+ * collection (e.g. the order of a goods receipt). The server checks the key too.
+ */
+export function cancelGuardChoices(
+  collections: Array<{ name: string; title: string; fields: MetadataField[] }>,
+  collectionName: string | undefined,
+): Array<{ value: string; label: string }> {
+  if (!collectionName) return [];
+  return collections
+    .filter((c) => c.name !== collectionName)
+    .flatMap((c) =>
+      c.fields
+        .filter((f) => f.type === "belongsTo" && f.target === collectionName)
+        .map((f) => ({
+          value: `${c.name}.${f.name}`,
+          label: `${c.title} → ${f.title} (${c.name}.${f.name})`,
+        })),
+    );
+}
+
 /** The values written to the status field, in order. */
 export const STATUS_VALUES: readonly RequestStatus[] = [
   "in_review",
@@ -317,6 +351,7 @@ export const STATUS_VALUES: readonly RequestStatus[] = [
   "rejected",
   "returned",
   "withdrawn",
+  "cancelled",
 ];
 
 /** The name of the status field the editor creates. */

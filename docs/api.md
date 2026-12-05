@@ -28,6 +28,7 @@ Every action requires a signed-in user. Input is validated strictly: unknown key
 | `decide`      | `requestId`, `version`, `decision` (`approve`/`reject`), `itemKeys?`, `comment?`                                                       | `{ id, status, version }`                                                    |
 | `return`      | `requestId`, `version`, `comment`                                                                                                      | `{ id, status, version }`                                                    |
 | `withdraw`    | `requestId`, `version`, `comment?`                                                                                                     | `{ id, status, version }`                                                    |
+| `cancel`      | `requestId`, `version`, `reason` (requires the **pm.mhd-approvals.cancel** snippet; see [Cancelling](#cancelling-an-approved-request)) | `{ id, status, version }`                                                    |
 | `get`         | `requestId`                                                                                                                            | Full request: steps, items, decisions, events, snapshot, `permissions`       |
 | `list`        | `view` (`pending`/`mine`/`involved`/`all`), `status?[]`, `processId?`, `search?`, `submittedFrom?`, `submittedTo?`, `page`, `pageSize` | NocoBase list: `data` rows and `meta.count`                                  |
 | `eligibility` | `collectionName`, `sourceKey`                                                                                                          | Latest request and, per enabled process, `canSubmit` and `reason`            |
@@ -38,7 +39,7 @@ Rules:
 - `decide` with `reject` and `return` require a comment.
 - Line-item requests require `itemKeys`; whole-record requests take none.
 - `version` must equal the request's current version. Any change increments it, so a double click or an outdated screen gets `STALE_REQUEST` (409).
-- `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canResubmit }`. Clients show actions from this and never re-implement the rules.
+- `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canCancel, canResubmit }`. Clients show actions from this and never re-implement the rules.
 - `get` returns `snapshot: { record, items: [{ key, values }], fields: { record, items } }` — the values captured at submission, limited to the fields and items the reader may view now. A related record (belongs to / has one, when its collection has a title field) is captured as `{ key, title }` and kept only when the reader may read that title field and that related record (its collection's data scope). `fields` lists the values worth showing, in the collection's order: `{ name, title, interface, type, enum? }` for business fields only (no primary key, foreign keys, timestamps, created/updated by or sort fields; the items' link back to the record is left out). `title` is the field's configured title, which may be an i18n template such as `{{t("Name")}}`.
 - `get` returns each step's `reviewers` as `{ id, name, task, tier? }`: `task` is `pending`, `waiting` (a later turn of a `sequence` step), `done`, `cancelled` or `null`; `tier` is the reviewer's turn in a `sequence` step (from 0).
 - `get` returns `itemsField`, the process's line items association (mode `items`; otherwise `null`).
@@ -47,7 +48,7 @@ Rules:
 - `get` and `list` return `number`: the request number from the process's `numberFormat`, or `null` (clients show `#<id>`).
 - `title` is `#<sourceKey>` when the reader may not view the process's title field.
 - `eligibility` and `statuses` answer only for business collections (created in the Collection Manager): for any other name, including internal or unknown ones, they return `{ latest: null, processes: [] }` and `{}`.
-- A user who is not a participant (and has no `listAll`) gets `NOT_FOUND` (404), so the request's existence is not revealed.
+- A user who is not a participant (and has neither `listAll` nor the cancel snippet) gets `NOT_FOUND` (404), so the request's existence is not revealed.
 
 ## Administration actions
 
@@ -64,6 +65,8 @@ Require the **pm.mhd-approvals.configure** snippet.
 | `metadata`          | — (collections, fields, users, roles for the editor) |
 
 The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and reading any request whose source record the user can view.
+
+The **pm.mhd-approvals.cancel** snippet enables `cancel`, and reading any request whose source record the user can view (to cancel it).
 
 ## Process definition
 
@@ -121,6 +124,8 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 - Step `whenEmpty`: `"fail"` (default: the submission is refused with `NO_REVIEWERS`) or `"skip"` (a step that finds nobody, from any reviewer source, is left out; at least one step must remain).
 - `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
 
+- `cancelGuard` (optional): `{ "collectionName": "receipts", "field": "order" }`. `field` must be a many-to-one field of another business collection that points to the process's collection by its primary key (`INVALID_PROCESS` otherwise). See [Cancelling](#cancelling-an-approved-request).
+
 `notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).
 
 ## Request page
@@ -136,12 +141,13 @@ The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and 
 
 When a process has a `notificationChannel`, the plugin sends:
 
-| When                                    | To                                 | Title (English)                                                 |
-| --------------------------------------- | ---------------------------------- | --------------------------------------------------------------- |
-| A step starts (submission or next step) | The step's reviewers               | `Your approval is needed: <process> #<id>`                      |
-| The request completes                   | The initiator                      | `Approved` / `Partially approved` / `Rejected: <process> #<id>` |
-| A reviewer returns the request          | The initiator                      | `Returned to you: <process> #<id>`                              |
-| The initiator withdraws the request     | Reviewers whose task was cancelled | `Withdrawn: <process> #<id>`                                    |
+| When                                    | To                                          | Title (English)                                                 |
+| --------------------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
+| A step starts (submission or next step) | The step's reviewers                        | `Your approval is needed: <process> #<id>`                      |
+| The request completes                   | The initiator                               | `Approved` / `Partially approved` / `Rejected: <process> #<id>` |
+| A reviewer returns the request          | The initiator                               | `Returned to you: <process> #<id>`                              |
+| The initiator withdraws the request     | Reviewers whose task was cancelled          | `Withdrawn: <process> #<id>`                                    |
+| An approved request is cancelled        | The initiator and the reviewers who decided | `Approval cancelled: <process> #<id>`, with the reason          |
 
 - The person who acted is not notified of their own action, except of a task it gives them: a reviewer who submits their own request, or who is also a reviewer of the next step, is told the request waits for them.
 - Without a `notificationChannel` nothing is sent. A new NocoBase has no channel: create one in **Notification manager** (type "In-app message"). The process editor picks the first in-app channel for a new process and warns when none is chosen.
@@ -165,10 +171,21 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - Only collections used by a process (as records or items) are checked; writes to any other collection pass without a query. Each node keeps that list for up to 10 seconds and drops it when a process changes, on every node. A submission adds its collections to the list at once, on every node, so its locks hold even if the process was created moments before on another node.
 - Direct SQL, other data sources, and writes with hooks turned off are not checked.
 
+## Cancelling an approved request
+
+`cancel` (`requestId`, `version`, `reason`) cancels an `approved` or `partially_approved` request:
+
+- It requires the **pm.mhd-approvals.cancel** snippet (`FORBIDDEN`, 403) and a non-empty reason (`COMMENT_REQUIRED`, 400), and the user must be able to view the record (`SOURCE_FORBIDDEN`, 403). Any other status: `NOT_CANCELLABLE` (409). `version` works as for the other actions (`STALE_REQUEST`).
+- The request becomes `cancelled` (final). Its items keep their statuses; `completedAt` stays the approval time. The event `cancelled` (actor, reason as `comment`, `data: { previousStatus }`) is added to the timeline.
+- The record's locks stay as the approval left them: kept with `lockAfterApproval`, already released without it.
+- The record cannot be submitted again: `submit` and `eligibility` give `ALREADY_CANCELLED` (409).
+- The status field, notifications and the `cancelled` workflow event follow in the same transaction, as for any change.
+- With the process's `cancelGuard`, records of that collection whose field points to the record are counted, in the same transaction and without the user's permissions; with any, the cancellation is refused with `CANCEL_BLOCKED` (409), whose message and `details` give only the count and the collection name. A guard that no longer fits the database (collection or field deleted) refuses with `INVALID_PROCESS`. A receipt created at the same moment as the cancellation is not seen by it.
+
 ## Approval status field
 
 - `statusField` (process definition, optional): a single line text or select field of the process's collection. It cannot be the title field, a required (non-nullable) field, a key or unique field, or a field the process reads (reviewer field, condition, matrix match).
-- The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
+- The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`, `cancelled`) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
 - Any other write through NocoBase that changes a status field is refused with `STATUS_FIELD_PROTECTED` (403): updates, bulk updates, upserts and bulk creates with `updateOnDuplicate`. Each is compared with the rows it writes: sending the value a row already has is not a change (for example an import that sends whole rows). A new record created by `create` or a plain `bulkCreate` has its value removed; an upsert or `updateOnDuplicate` that would insert a record with a status is refused.
 - `backfillStatus` (configure capability): for every record that has requests of the processes writing this field, sets the field to its latest request status. Records without requests are left as they are. It goes through the records 500 at a time, so memory stays bounded whatever the size of the history, and writes without hooks (no workflow runs). Each batch locks its records and reads their latest status, so a decision made during the backfill is never overwritten. Result: `{ updated, records }`.
 
@@ -180,10 +197,10 @@ With the **Workflow** plugin enabled, the plugin adds:
 
 Runs after an approval event is committed. Config:
 
-| Key          | Meaning                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------ |
-| `processIds` | Process ids to listen to; empty or missing = all processes.                                                  |
-| `events`     | Any of `submitted`, `resubmitted`, `decided`, `advanced`, `returned`, `withdrawn`, `completed`; empty = all. |
+| Key          | Meaning                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `processIds` | Process ids to listen to; empty or missing = all processes.                                                               |
+| `events`     | Any of `submitted`, `resubmitted`, `decided`, `advanced`, `returned`, `withdrawn`, `completed`, `cancelled`; empty = all. |
 
 Trigger context (`{{$context.*}}`):
 
@@ -211,7 +228,7 @@ Trigger context (`{{$context.*}}`):
 }
 ```
 
-`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`. In a request's own `events` (`get`), a submission made by the workflow node has `data.via: "workflow"`, and the timeline says "Submitted by a workflow". To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
+`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`; `cancelled` → `{ previousStatus }` (the reason is `comment`). In a request's own `events` (`get`), a submission made by the workflow node has `data.via: "workflow"`, and the timeline says "Submitted by a workflow". To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
 
 ### Node: Submit for approval (`mhd-approval-submit`)
 

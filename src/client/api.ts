@@ -34,8 +34,16 @@ export interface ProcessRow {
   matrix?: ProcessMatrix | null;
   /** A text or select field of the record that the plugin keeps set to the latest status. */
   statusField?: string | null;
+  /** Cancelling an approved request is refused while records of this collection point to it. */
+  cancelGuard?: CancelGuard | null;
   enabled: boolean;
   revision: number;
+}
+
+/** A many-to-one field of another collection that points to the process's records. */
+export interface CancelGuard {
+  collectionName: string;
+  field: string;
 }
 
 /** Where a process finds its reviewers: a collection listing who reviews what. */
@@ -79,9 +87,11 @@ export type ProcessInput = Omit<
   | "numberFormat"
   | "matrix"
   | "statusField"
+  | "cancelGuard"
 > & {
   numberFormat?: string;
   statusField?: string;
+  cancelGuard?: CancelGuard;
   matrix?: ProcessMatrix;
   description?: string;
   itemsField?: string;
@@ -106,7 +116,13 @@ export interface Metadata {
 }
 
 export type RequestStatus =
-  "in_review" | "approved" | "partially_approved" | "rejected" | "returned" | "withdrawn";
+  | "in_review"
+  | "approved"
+  | "partially_approved"
+  | "rejected"
+  | "returned"
+  | "withdrawn"
+  | "cancelled";
 
 export interface Eligibility {
   latest: { id: number; status: RequestStatus } | null;
@@ -120,7 +136,14 @@ export interface UserRef {
 
 export interface RequestEvent {
   type:
-    "submitted" | "resubmitted" | "decided" | "advanced" | "returned" | "withdrawn" | "completed";
+    | "submitted"
+    | "resubmitted"
+    | "decided"
+    | "advanced"
+    | "returned"
+    | "withdrawn"
+    | "completed"
+    | "cancelled";
   actor: UserRef | null;
   stepIndex: number | null;
   comment: string | null;
@@ -174,6 +197,8 @@ export interface RequestDetail {
     decidableItemKeys: string[];
     canReturn: boolean;
     canWithdraw: boolean;
+    /** The reader may cancel this approved request (the cancel permission). */
+    canCancel: boolean;
     canResubmit: boolean;
   };
 }
@@ -291,6 +316,42 @@ export class ApprovalsApi {
     }
   }
 
+  /**
+   * Adds choices to a select field through the collection manager, with the user's own
+   * permissions. The field's other settings (title, existing choices) are kept.
+   */
+  async addFieldChoices(
+    collectionName: string,
+    fieldName: string,
+    choices: Array<{ value: string; label: string }>,
+  ): Promise<void> {
+    const url = `collections/${encodeURIComponent(collectionName)}/fields`;
+    try {
+      const res = (await this.client.request({
+        url: `${url}:get?filterByTk=${encodeURIComponent(fieldName)}`,
+        skipNotify: true,
+      })) as { data?: { data?: { uiSchema?: Record<string, unknown> } } };
+      const uiSchema = res.data?.data?.uiSchema ?? {};
+      const current = Array.isArray(uiSchema.enum)
+        ? (uiSchema.enum as Array<{ value: unknown }>)
+        : [];
+      const have = new Set(current.map((o) => String(o.value)));
+      await this.client.request({
+        url: `${url}:update?filterByTk=${encodeURIComponent(fieldName)}`,
+        method: "post",
+        data: {
+          uiSchema: {
+            ...uiSchema,
+            enum: [...current, ...choices.filter((c) => !have.has(c.value))],
+          },
+        },
+        skipNotify: true,
+      });
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
+
   eligibility = (collectionName: string, sourceKey: string | number) =>
     this.call<Eligibility>("eligibility", { collectionName, sourceKey });
   statuses = (collectionName: string, sourceKeys: Array<string | number>) =>
@@ -328,6 +389,8 @@ export class ApprovalsApi {
     this.call<ActionResult>("return", { requestId, version, comment });
   withdraw = (requestId: number, version: number, comment?: string) =>
     this.call<ActionResult>("withdraw", { requestId, version, ...(comment ? { comment } : {}) });
+  cancel = (requestId: number, version: number, reason: string) =>
+    this.call<ActionResult>("cancel", { requestId, version, reason });
   submit = (processId: number, sourceKey: string | number, comment?: string) =>
     this.call<{ id: number; status: RequestStatus; version: number }>(
       "submit",

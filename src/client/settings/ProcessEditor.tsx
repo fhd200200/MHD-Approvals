@@ -27,6 +27,7 @@ import {
   defaultChannel,
   emptyForm,
   emptyStep,
+  cancelGuardChoices,
   fieldChoices,
   isComparable,
   missingStatusChoices,
@@ -212,6 +213,13 @@ export function ProcessEditor({
             ? (fields.find((f) => f.name === v.statusField)?.title ?? v.statusField)
             : t("None")}
         </Descriptions.Item>
+        <Descriptions.Item label={t("Block cancelling while records exist in")}>
+          {v.cancelGuard
+            ? (cancelGuardChoices(metadata.collections, v.collectionName).find(
+                (c) => c.value === v.cancelGuard,
+              )?.label ?? v.cancelGuard)
+            : t("None")}
+        </Descriptions.Item>
       </Descriptions>
     );
   };
@@ -281,6 +289,7 @@ export function ProcessEditor({
                   itemsField: undefined,
                   titleField: undefined,
                   statusField: undefined,
+                  cancelGuard: undefined,
                 })
               }
             />
@@ -478,6 +487,22 @@ export function ProcessEditor({
             options={fieldOptions(choices.statusFields)}
             onMetadataChanged={onMetadataChanged}
           />
+          <Form.Item
+            name="cancelGuard"
+            label={t("Block cancelling while records exist in")}
+            extra={t(
+              "Optional. Cancelling an approved request is refused while records of this collection point to the record, e.g. goods receipts of a purchase order. Lists the many-to-one fields of other collections that point to this collection.",
+            )}
+          >
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder={t("None")}
+              options={cancelGuardChoices(metadata.collections, collectionName)}
+              data-testid="mhd-cancel-guard"
+            />
+          </Form.Item>
           <Form.Item name="enabled" label={t("Enable the process")} valuePropName="checked">
             <Switch />
           </Form.Item>
@@ -513,7 +538,7 @@ function StatusFieldSetting({
   const { message, modal } = App.useApp();
   const form = Form.useFormInstance<FormValues>();
   const value = Form.useWatch("statusField", form) as string | undefined;
-  const [busy, setBusy] = useState<"create" | "fill" | null>(null);
+  const [busy, setBusy] = useState<"create" | "fill" | "choices" | null>(null);
   const field = fields.find((f) => f.name === value);
   const missing = missingStatusChoices(field);
   const existing = fields.find((f) => f.name === STATUS_FIELD_NAME);
@@ -530,6 +555,24 @@ function StatusFieldSetting({
       await onMetadataChanged?.();
       form.setFieldsValue({ statusField: STATUS_FIELD_NAME });
       message.success(t("The field was added."));
+    } catch (e) {
+      message.error((e as ApiError).message ?? t("Something went wrong."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const addChoices = async () => {
+    if (!collectionName || !value) return;
+    setBusy("choices");
+    try {
+      await api.addFieldChoices(
+        collectionName,
+        value,
+        missing.map((s) => ({ value: s, label: t(STATUS_TEXT[s]) })),
+      );
+      await onMetadataChanged?.();
+      message.success(t("The choices were added."));
     } catch (e) {
       message.error((e as ApiError).message ?? t("Something went wrong."));
     } finally {
@@ -564,7 +607,7 @@ function StatusFieldSetting({
         name="statusField"
         label={t("Approval status field")}
         extra={t(
-          "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn), so that you can filter, sort and report on it. Only the approval process can change it.",
+          "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.",
         )}
       >
         <Select
@@ -610,8 +653,18 @@ function StatusFieldSetting({
             values: missing.join(", "),
           })}
           description={t(
-            "The status is still saved, but it is shown as the raw value. Add these choices to the field in the collection manager.",
+            "The status is still saved, but it is shown as the raw value. Add the missing choices with the button, or in the collection manager.",
           )}
+          action={
+            <Button
+              size="small"
+              loading={busy === "choices"}
+              onClick={addChoices}
+              data-testid="mhd-add-status-choices"
+            >
+              {t("Add the missing choices")}
+            </Button>
+          }
         />
       )}
       {process?.statusField && process.statusField !== value && (

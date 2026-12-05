@@ -97,19 +97,24 @@ export class StatusWriter {
     const processIds = writers.map((p) => p.get("id"));
     const requests = this.db.getModel("mhdApprovalRequests");
     const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
+    // One row per record, however many times it was submitted: the latest request's id,
+    // then the statuses of those requests only.
+    const { fn, col } = this.db.sequelize;
     const latestOf = async (keys: string[], transaction: Transaction) => {
-      const rows = await requests.findAll({
+      const ids = (await requests.findAll({
         where: { ...scope, sourceKey: { [Op.in]: keys } },
-        attributes: ["id", "sourceKey", "status"],
-        order: [["id", "DESC"]],
+        attributes: [[fn("MAX", col("id")), "id"]],
+        group: ["sourceKey"],
         raw: true,
         transaction,
-      });
-      const latest = new Map<string, string>();
-      for (const r of rows as unknown as Array<{ sourceKey: string; status: string }>) {
-        if (!latest.has(r.sourceKey)) latest.set(r.sourceKey, r.status);
-      }
-      return latest;
+      })) as unknown as Array<{ id: number | string }>;
+      const rows = (await requests.findAll({
+        where: { id: { [Op.in]: ids.map((r) => r.id) } },
+        attributes: ["sourceKey", "status"],
+        raw: true,
+        transaction,
+      })) as unknown as Array<{ sourceKey: string; status: string }>;
+      return new Map(rows.map((r) => [r.sourceKey, r.status]));
     };
 
     // The records with requests, a batch at a time (keyset on the key): memory stays bounded

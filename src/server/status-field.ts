@@ -1,7 +1,7 @@
-import type { Database, Transaction } from "@nocobase/database";
+import type { Collection, Database, Transaction } from "@nocobase/database";
 import { Op, Transaction as SequelizeTransaction } from "@nocobase/database";
-import type { RequestStatus } from "./engine";
-import { isSourceCollection, primaryKey } from "./metadata";
+import type { ItemStatus, RequestStatus } from "./engine";
+import { bindingOf, isSourceCollection, primaryKey } from "./metadata";
 
 /**
  * Write option that marks the plugin's own write of a status field: the lock guard lets
@@ -12,6 +12,28 @@ export const STATUS_WRITE = "mhdApprovalsStatusWrite";
 
 interface Logger {
   warn: (message: string, meta?: Record<string, unknown>) => void;
+}
+
+/** Values of an item status field (the request's words, so filters match on both fields). */
+export type ItemFieldStatus =
+  "in_review" | "approved" | "rejected" | "returned" | "withdrawn" | "cancelled";
+
+/**
+ * The value of an item's status field, from its request's status and the item's own status
+ * in the engine. A rejected item shows it at once; an undecided one follows its request
+ * (in review, returned, withdrawn); every item of a cancelled request is cancelled.
+ */
+export function itemFieldStatus(request: RequestStatus, item: ItemStatus): ItemFieldStatus {
+  if (request === "cancelled") return "cancelled";
+  if (item === "approved" || item === "rejected") return item;
+  if (request === "returned" || request === "withdrawn") return request;
+  return "in_review";
+}
+
+/** A process's status fields: on the record, and on its items (mode "items"). */
+export interface StatusFields {
+  statusField: string | null;
+  itemStatusField: string | null;
 }
 
 /**
@@ -26,14 +48,70 @@ export class StatusWriter {
 
   constructor(private readonly db: Database) {}
 
-  /** The status field of a process, read in the caller's transaction (null without one). */
-  async fieldOf(processId: number, transaction: Transaction): Promise<string | null> {
+  /** Records whose items are read and written per batch when filling existing records. */
+  itemBackfillRecords = 50;
+
+  /** The status fields of a process, read in the caller's transaction. */
+  async fieldsOf(processId: number, transaction: Transaction): Promise<StatusFields> {
     const row = await this.db.getModel("mhdApprovalProcesses").findOne({
       where: { id: processId },
-      attributes: ["statusField"],
+      attributes: ["statusField", "itemStatusField"],
       transaction,
     });
-    return (row?.get("statusField") as string | null | undefined) ?? null;
+    return {
+      statusField: (row?.get("statusField") as string | null | undefined) ?? null,
+      itemStatusField: (row?.get("itemStatusField") as string | null | undefined) ?? null,
+    };
+  }
+
+  /** The field exists on the collection as a text field (else: warn, and write nothing). */
+  private usable(collectionName: string, field: string) {
+    const collection = this.db.getCollection(collectionName);
+    if (!isSourceCollection(collection) || collection.getField(field)?.type !== "string") {
+      this.logger?.warn("approval status field not written: the field no longer exists", {
+        collectionName,
+        field,
+      });
+      return null;
+    }
+    return collection;
+  }
+
+  /**
+   * Writes items' statuses in the caller's transaction, one item at a time through the
+   * repository: the items collection's "after update" workflows run for each item whose
+   * status changes. Items locked first (in key order), so a backfill waits for the decision.
+   * Items no longer in the collection are skipped.
+   */
+  async writeItems(
+    collectionName: string,
+    field: string | null,
+    changes: Array<{ key: string; status: ItemFieldStatus }>,
+    transaction: Transaction,
+  ): Promise<void> {
+    if (!field || changes.length === 0) return;
+    const collection = this.usable(collectionName, field);
+    if (!collection) return;
+    const pk = primaryKey(collection);
+    const rows = await collection.model.findAll({
+      where: { [pk]: { [Op.in]: changes.map((c) => c.key) } },
+      attributes: [pk, field],
+      order: [[pk, "ASC"]],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const current = new Map(rows.map((r) => [String(r.get(pk)), r.get(field)]));
+    const repository = this.db.getRepository(collectionName);
+    for (const change of changes) {
+      if (!current.has(change.key) || current.get(change.key) === change.status) continue;
+      await repository.update({
+        filterByTk: change.key,
+        values: { [field]: change.status },
+        transaction,
+        silent: true,
+        [STATUS_WRITE]: field,
+      } as never);
+    }
   }
 
   /**
@@ -49,14 +127,8 @@ export class StatusWriter {
     transaction: Transaction,
   ): Promise<void> {
     if (!field) return;
-    const collection = this.db.getCollection(collectionName);
-    if (!isSourceCollection(collection) || collection.getField(field)?.type !== "string") {
-      this.logger?.warn("approval status field not written: the field no longer exists", {
-        collectionName,
-        field,
-      });
-      return;
-    }
+    const collection = this.usable(collectionName, field);
+    if (!collection) return;
     const current = await collection.model.findOne({
       where: { [primaryKey(collection)]: sourceKey },
       attributes: [primaryKey(collection), field],
@@ -75,53 +147,64 @@ export class StatusWriter {
   }
 
   /**
-   * Sets the field of every record that has requests to its latest request's status (of the
-   * processes that write this field). Records without requests are left as they are. Written
-   * in batches without hooks: no workflow runs and nothing else changes.
+   * Fills a process's status fields for the records that have requests: the record's field
+   * with its latest request's status, and (mode "items") each item of that request with its
+   * own status. Records and items without requests are left as they are. Written in batches
+   * without hooks: no workflow runs and nothing else changes.
    */
-  async backfill(processId: number): Promise<{ updated: number; records: number }> {
+  async backfill(processId: number): Promise<{ updated: number; records: number; items: number }> {
+    const none = { updated: 0, records: 0, items: 0 };
     const process = await this.db.getModel("mhdApprovalProcesses").findOne({
       where: { id: processId },
     });
     const collectionName = process?.get("collectionName") as string | undefined;
-    const field = process?.get("statusField") as string | null | undefined;
-    if (!collectionName || !field) return { updated: 0, records: 0 };
+    if (!process || !collectionName) return none;
     const collection = this.db.getCollection(collectionName);
-    if (!isSourceCollection(collection) || collection.getField(field)?.type !== "string") {
-      return { updated: 0, records: 0 };
+    if (!isSourceCollection(collection)) return none;
+    const field = process.get("statusField") as string | null;
+    const itemField = process.get("itemStatusField") as string | null;
+    const result = { ...none };
+    if (field && collection.getField(field)?.type === "string") {
+      const done = await this.backfillRecords(processId, collection, field);
+      result.updated += done.updated;
+      result.records = done.records;
     }
-    const writers = await this.db.getModel("mhdApprovalProcesses").findAll({
-      where: { collectionName, [Op.or]: [{ id: processId }, { statusField: field }] },
+    const binding = bindingOf(this.db, {
+      collectionName,
+      mode: process.get("mode") as "record" | "items",
+      itemsField: (process.get("itemsField") as string | null) ?? undefined,
+    });
+    const items = binding.items ? this.db.getCollection(binding.items.collectionName) : undefined;
+    if (itemField && isSourceCollection(items) && items.getField(itemField)?.type === "string") {
+      const done = await this.backfillItems(processId, collection, items, itemField);
+      result.items = done.updated;
+      result.records = Math.max(result.records, done.records);
+    }
+    return result;
+  }
+
+  /** The processes writing a field: this one, and those of the collection naming it too. */
+  private async writers(processId: number, collectionName: string, column: string, field: string) {
+    const rows = await this.db.getModel("mhdApprovalProcesses").findAll({
+      where: { collectionName, [Op.or]: [{ id: processId }, { [column]: field }] },
       attributes: ["id"],
     });
-    const processIds = writers.map((p) => p.get("id"));
+    return rows.map((p) => p.get("id"));
+  }
+
+  /**
+   * The records with requests of these processes, a batch at a time (keyset on the key):
+   * memory stays bounded whatever the size of the history. Each batch runs in its own
+   * transaction.
+   */
+  private async eachBatch(
+    collectionName: string,
+    processIds: unknown[],
+    size: number,
+    run: (keys: string[], transaction: Transaction) => Promise<number>,
+  ): Promise<{ updated: number; records: number }> {
     const requests = this.db.getModel("mhdApprovalRequests");
     const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
-    // One row per record, however many times it was submitted: the latest request's id,
-    // then the statuses of those requests only.
-    const { fn, col } = this.db.sequelize;
-    const latestOf = async (keys: string[], transaction: Transaction) => {
-      const ids = (await requests.findAll({
-        where: { ...scope, sourceKey: { [Op.in]: keys } },
-        attributes: [[fn("MAX", col("id")), "id"]],
-        group: ["sourceKey"],
-        raw: true,
-        transaction,
-      })) as unknown as Array<{ id: number | string }>;
-      const rows = (await requests.findAll({
-        where: { id: { [Op.in]: ids.map((r) => r.id) } },
-        attributes: ["sourceKey", "status"],
-        raw: true,
-        transaction,
-      })) as unknown as Array<{ sourceKey: string; status: string }>;
-      return new Map(rows.map((r) => [r.sourceKey, r.status]));
-    };
-
-    // The records with requests, a batch at a time (keyset on the key): memory stays bounded
-    // whatever the size of the history. Each batch locks its records, then reads their latest
-    // status: a decision in progress (it holds its record's row lock, see `write`) is waited
-    // for, and one committed since wins.
-    const pk = primaryKey(collection);
     let updated = 0;
     let records = 0;
     let after: string | null = null;
@@ -131,45 +214,138 @@ export class StatusWriter {
         attributes: ["sourceKey"],
         group: ["sourceKey"],
         order: [["sourceKey", "ASC"]],
-        limit: this.backfillBatch,
+        limit: size,
         raw: true,
       })) as unknown as Array<{ sourceKey: string }>;
       if (page.length === 0) break;
-      const batch = page.map((r) => r.sourceKey);
-      after = batch[batch.length - 1] as string;
-      records += batch.length;
+      const keys = page.map((r) => r.sourceKey);
+      after = keys[keys.length - 1] as string;
+      records += keys.length;
       updated += await this.db.sequelize.transaction(
         { isolationLevel: SequelizeTransaction.ISOLATION_LEVELS.READ_COMMITTED },
-        async (transaction) => {
-          await collection.model.findAll({
-            where: { [pk]: { [Op.in]: batch } },
-            attributes: [pk],
-            order: [[pk, "ASC"]],
-            transaction,
-            lock: transaction.LOCK.UPDATE,
-          });
-          const now = await latestOf(batch, transaction);
-          const byStatus = new Map<string, string[]>();
-          for (const [key, status] of now) {
-            byStatus.set(status, [...(byStatus.get(status) ?? []), key]);
-          }
-          let count = 0;
-          for (const [status, group] of byStatus) {
-            const [n] = await collection.model.update({ [field]: status } as never, {
-              where: {
-                [pk]: { [Op.in]: group },
-                [Op.or]: [{ [field]: null }, { [field]: { [Op.ne]: status } }],
-              },
-              hooks: false,
-              silent: true,
-              transaction,
-            });
-            count += n;
-          }
-          return count;
-        },
+        (transaction) => run(keys, transaction),
       );
     }
     return { updated, records };
+  }
+
+  /** Writes `value` to the rows of `keys` whose field differs, without hooks. */
+  private async setWhereDifferent(
+    collection: Collection,
+    field: string,
+    byValue: Map<string, string[]>,
+    transaction: Transaction,
+  ): Promise<number> {
+    const pk = primaryKey(collection);
+    let count = 0;
+    for (const [value, keys] of byValue) {
+      for (let i = 0; i < keys.length; i += 1000) {
+        const [n] = await collection.model.update({ [field]: value } as never, {
+          where: {
+            [pk]: { [Op.in]: keys.slice(i, i + 1000) },
+            [Op.or]: [{ [field]: null }, { [field]: { [Op.ne]: value } }],
+          },
+          hooks: false,
+          silent: true,
+          transaction,
+        });
+        count += n;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Each batch locks its records, then reads their latest status: a decision in progress
+   * (it holds its record's row lock, see `write`) is waited for, and one committed since wins.
+   */
+  private async backfillRecords(processId: number, collection: Collection, field: string) {
+    const ids = await this.writers(processId, collection.name, "statusField", field);
+    const pk = primaryKey(collection);
+    return this.eachBatch(collection.name, ids, this.backfillBatch, async (keys, transaction) => {
+      await collection.model.findAll({
+        where: { [pk]: { [Op.in]: keys } },
+        attributes: [pk],
+        order: [[pk, "ASC"]],
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const latest = await this.latestUnderLock(collection.name, ids, keys, transaction);
+      const byValue = new Map<string, string[]>();
+      for (const [key, { status }] of latest) {
+        byValue.set(status, [...(byValue.get(status) ?? []), key]);
+      }
+      return this.setWhereDifferent(collection, field, byValue, transaction);
+    });
+  }
+
+  /**
+   * The items of each record's latest request, with their own status. The records are locked
+   * first, as for the record field, so a decision in progress is waited for.
+   */
+  private async backfillItems(
+    processId: number,
+    collection: Collection,
+    items: Collection,
+    field: string,
+  ) {
+    const ids = await this.writers(processId, collection.name, "itemStatusField", field);
+    const pk = primaryKey(collection);
+    return this.eachBatch(
+      collection.name,
+      ids,
+      this.itemBackfillRecords,
+      async (keys, transaction) => {
+        await collection.model.findAll({
+          where: { [pk]: { [Op.in]: keys } },
+          attributes: [pk],
+          order: [[pk, "ASC"]],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        const latest = await this.latestUnderLock(collection.name, ids, keys, transaction);
+        const requestStatus = new Map([...latest.values()].map((r) => [r.id, r.status]));
+        const rows = (await this.db.getModel("mhdApprovalItems").findAll({
+          where: { requestId: { [Op.in]: [...requestStatus.keys()] } },
+          attributes: ["requestId", "itemKey", "status"],
+          raw: true,
+          transaction,
+        })) as unknown as Array<{ requestId: number; itemKey: string; status: ItemStatus }>;
+        const byValue = new Map<string, string[]>();
+        for (const row of rows) {
+          const request = requestStatus.get(Number(row.requestId));
+          if (!request) continue;
+          const value = itemFieldStatus(request, row.status);
+          byValue.set(value, [...(byValue.get(value) ?? []), row.itemKey]);
+        }
+        return this.setWhereDifferent(items, field, byValue, transaction);
+      },
+    );
+  }
+
+  /** Each record's latest request, read in the batch's transaction after its locks. */
+  private async latestUnderLock(
+    collectionName: string,
+    processIds: unknown[],
+    keys: string[],
+    transaction: Transaction,
+  ): Promise<Map<string, { id: number; status: RequestStatus }>> {
+    const requests = this.db.getModel("mhdApprovalRequests");
+    const { fn, col } = this.db.sequelize;
+    const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
+    const ids = (await requests.findAll({
+      where: { ...scope, sourceKey: { [Op.in]: keys } },
+      attributes: [[fn("MAX", col("id")), "id"]],
+      group: ["sourceKey"],
+      raw: true,
+      transaction,
+    })) as unknown as Array<{ id: number | string }>;
+    const rows = (await requests.findAll({
+      where: { id: { [Op.in]: ids.map((r) => r.id) } },
+      attributes: ["id", "sourceKey", "status"],
+      raw: true,
+      transaction,
+    })) as unknown as Array<{ id: number; sourceKey: string; status: RequestStatus }>;
+    return new Map(rows.map((r) => [r.sourceKey, { id: Number(r.id), status: r.status }]));
   }
 }

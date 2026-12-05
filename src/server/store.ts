@@ -12,7 +12,7 @@ import {
   type Transition,
   type UserId,
 } from "./engine";
-import { StatusWriter } from "./status-field";
+import { itemFieldStatus, StatusWriter } from "./status-field";
 
 /** Reviewers who got a new pending task, and those whose pending task was cancelled. */
 export interface TaskChanges {
@@ -158,14 +158,27 @@ export class ApprovalStore {
       },
       { transaction },
     );
+    const fields = await this.status.fieldsOf(request.get("processId") as number, transaction);
     if (after.status !== before.status) {
       await this.status.write(
         request.get("sourceCollection") as string,
         request.get("sourceKey") as string,
-        await this.status.fieldOf(request.get("processId") as number, transaction),
+        fields.statusField,
         after.status,
         transaction,
       );
+    }
+    const itemsCollection = request.get("itemsCollection") as string | null;
+    if (fields.itemStatusField && itemsCollection) {
+      // Only the items whose field value changes (a decision on some items, or a request
+      // that is completed, returned, withdrawn or cancelled).
+      const was = new Map(
+        before.items.map((i) => [i.id, itemFieldStatus(before.status, i.status)]),
+      );
+      const changes = after.items
+        .map((i) => ({ key: i.id, status: itemFieldStatus(after.status, i.status) }))
+        .filter((c) => was.get(c.key) !== c.status);
+      await this.status.writeItems(itemsCollection, fields.itemStatusField, changes, transaction);
     }
 
     await this.addEvents(requestId, transition.events, actorId, comment, transaction);

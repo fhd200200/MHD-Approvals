@@ -39,6 +39,7 @@ describe("saving a process", () => {
         numberFormat: "X-{seq}",
         matrix: { collectionName: "orders", userField: "manager", matches: [] },
         statusField: "state",
+        itemStatusField: "name",
       },
     });
     expect(saved.status, JSON.stringify(saved.error)).toBe(200);
@@ -59,6 +60,7 @@ describe("saving a process", () => {
       numberFormat: null,
       matrix: null,
       statusField: null,
+      itemStatusField: null,
     });
   });
 });

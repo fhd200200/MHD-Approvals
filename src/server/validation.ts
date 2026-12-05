@@ -95,6 +95,8 @@ export const processInput = z
       }),
     /** A text or select field of the record that holds the latest request's status. */
     statusField: name.optional(),
+    /** Mode "items": a text or select field of the items that holds each item's status. */
+    itemStatusField: name.optional(),
     /** Refuse cancelling an approved request while records of this collection point to it. */
     cancelGuard: z.object({ collectionName: name, field: name }).strict().optional(),
     enabled: z.boolean().default(true),

@@ -451,4 +451,61 @@ describe("status field: review findings", () => {
     await backfill;
     expect(await statusOf(o.id)).toBe("approved");
   });
+
+  it("a bulk update or updateOnDuplicate may send the stored status, not change it", async () => {
+    const o = await newOrder("SF-15");
+    const r = await submit(recordProcess, o.id);
+    await act("manager", "decide", {
+      requestId: r.id,
+      version: r.version,
+      decision: "reject",
+      comment: "x",
+    });
+    expect(await statusOf(o.id)).toBe("rejected");
+    const Orders = w.app.db.getModel("orders");
+    const inTransaction = <T>(fn: (transaction: never) => Promise<T>) =>
+      w.app.db.sequelize.transaction((t) => fn(t as never));
+
+    // Bulk update: the same value passes (an importer sending whole rows), a change does not.
+    await inTransaction((transaction) =>
+      Orders.update(
+        { approval_status: "rejected", note: "bulk" },
+        { where: { id: o.id }, transaction },
+      ),
+    );
+    expect((await order(o.id))?.get("note")).toBe("bulk");
+    await expect(
+      inTransaction((transaction) =>
+        Orders.update({ approval_status: null }, { where: { id: o.id }, transaction }),
+      ),
+    ).rejects.toMatchObject({ code: "STATUS_FIELD_PROTECTED" });
+
+    // updateOnDuplicate overwriting the record: the stored value is kept as sent, not dropped.
+    await inTransaction((transaction) =>
+      Orders.bulkCreate([{ id: o.id, code: "SF-15", approval_status: "rejected", note: "dup" }], {
+        updateOnDuplicate: ["approval_status", "note"],
+        transaction,
+      }),
+    );
+    expect(await statusOf(o.id)).toBe("rejected");
+    expect((await order(o.id))?.get("note")).toBe("dup");
+    await expect(
+      inTransaction((transaction) =>
+        Orders.bulkCreate([{ id: o.id, code: "SF-15", approval_status: "approved" }], {
+          updateOnDuplicate: ["approval_status"],
+          transaction,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "STATUS_FIELD_PROTECTED" });
+    // A new record cannot start with a status this way either.
+    await expect(
+      inTransaction((transaction) =>
+        Orders.bulkCreate([{ code: "SF-16", approval_status: "approved" }], {
+          updateOnDuplicate: ["approval_status"],
+          transaction,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "STATUS_FIELD_PROTECTED" });
+    expect(await statusOf(o.id)).toBe("rejected");
+  });
 });

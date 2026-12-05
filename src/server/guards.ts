@@ -164,6 +164,8 @@ export class LockGuards {
     name: string,
     instances: Model[],
     options: WriteOptions,
+    /** Fields an `updateOnDuplicate` writes: checked by `checkDuplicateStatus`, kept as sent. */
+    keep: readonly string[] = [],
   ): Promise<boolean> {
     const own = options[STATUS_WRITE];
     if (own) {
@@ -179,6 +181,7 @@ export class LockGuards {
     if (fields.size === 0) return false;
     for (const instance of instances) {
       for (const field of fields) {
+        if (keep.includes(field)) continue;
         if (instance.isNewRecord) {
           const value = instance.get(field);
           if (value !== undefined && value !== null) instance.set(field, null);
@@ -190,16 +193,57 @@ export class LockGuards {
     return false;
   }
 
-  /** A write of values (bulk update, upsert, update on duplicate) that sets a status field. */
-  private async requireNoStatusValues(
+  /** The status fields of a collection among these field names. */
+  private async statusFieldsIn(
     name: string,
     fieldNames: string[],
     options: WriteOptions,
-  ): Promise<void> {
-    if (fieldNames.length === 0) return;
+  ): Promise<string[]> {
+    if (fieldNames.length === 0) return [];
     const fields = await this.statusFieldsOf(name, options.transaction);
-    const field = fieldNames.find((f) => fields.has(f));
-    if (field) throw protectedError(field);
+    return fieldNames.filter((f) => fields.has(f));
+  }
+
+  /**
+   * `bulkCreate` with `updateOnDuplicate` that writes a status field: a row that overwrites
+   * a record (same primary key) must send its stored value, and one that inserts may not set
+   * a status. With other unique keys a row could overwrite a record they match, so it must
+   * leave the status out.
+   */
+  private async checkDuplicateStatus(
+    name: string,
+    instances: Model[],
+    fields: string[],
+    options: WriteOptions,
+  ): Promise<void> {
+    const model = this.db.getCollection(name).model;
+    const pk = model.primaryKeyAttribute;
+    const keys = instances.map((i) => i.get(pk)).filter((v) => v !== undefined && v !== null);
+    const rows =
+      keys.length === 0
+        ? []
+        : await model.findAll({
+            where: { [pk]: { [Op.in]: keys } },
+            ...(options.transaction
+              ? { transaction: options.transaction, lock: options.transaction.LOCK.UPDATE }
+              : {}),
+          });
+    const byKey = new Map(rows.map((row) => [String(row.get(pk)), row]));
+    const uniqueKeys = (model as unknown as { uniqueKeys?: Record<string, { fields: string[] }> })
+      .uniqueKeys;
+    const otherUnique = Object.values(uniqueKeys ?? {}).some(
+      (u) => !(u.fields.length === 1 && u.fields[0] === pk),
+    );
+    for (const instance of instances) {
+      const key = instance.get(pk);
+      const row = key === undefined || key === null ? undefined : byKey.get(String(key));
+      for (const field of fields) {
+        const value = instance.get(field);
+        if (value === undefined) continue;
+        const changes = row ? !sameValue(row.get(field), value) : value !== null || otherUnique;
+        if (changes) throw protectedError(field);
+      }
+    }
   }
 
   /**
@@ -259,8 +303,12 @@ export class LockGuards {
     if (!first) return;
     const name = this.nameOf(first);
     if (!(await this.watched(name, options.transaction))) return;
-    await this.requireNoStatusValues(name, options.updateOnDuplicate ?? [], options);
-    if (await this.checkStatusFields(name, instances, options)) return;
+    const duplicate = await this.statusFieldsIn(name, options.updateOnDuplicate ?? [], options);
+    if (duplicate.length > 0) {
+      await this.requireTransaction(name, options.transaction);
+      await this.checkDuplicateStatus(name, instances, duplicate, options);
+    }
+    if (await this.checkStatusFields(name, instances, options, duplicate)) return;
     // With updateOnDuplicate, "new" instances may overwrite existing rows: check their keys too.
     await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
   }
@@ -268,7 +316,8 @@ export class LockGuards {
   private async checkBulk(options: WriteOptions): Promise<void> {
     const name = options.model?.name;
     if (!name || !options.model || !(await this.watched(name, options.transaction))) return;
-    await this.requireNoStatusValues(name, Object.keys(options.attributes ?? {}), options);
+    const attributes = options.attributes ?? {};
+    const statusFields = await this.statusFieldsIn(name, Object.keys(attributes), options);
     await this.requireTransaction(name, options.transaction);
     // Current read with row locks: exactly the rows the bulk write is about to change.
     const rows = await options.model.findAll({
@@ -277,6 +326,12 @@ export class LockGuards {
         ? { transaction: options.transaction, lock: options.transaction.LOCK.UPDATE }
         : {}),
     });
+    // A status field may be sent, but only with the value each row already has.
+    for (const field of statusFields) {
+      if (rows.some((row) => !sameValue(row.get(field), attributes[field]))) {
+        throw protectedError(field);
+      }
+    }
     await this.check(name, rows, options.transaction);
     // An update can also move items to another (possibly locked) parent.
     if (options.attributes) {

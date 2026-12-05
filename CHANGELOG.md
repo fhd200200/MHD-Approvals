@@ -11,6 +11,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with the six statuses as choices, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
 - A field that is deleted from the collection is skipped with a warning in the log: decisions go on.
 
+### Fixed
+
+- Process editor: emptying an optional setting and saving kept the old value. A cleared request number format, notification channel (notifications went on), description, or a turned-off approval matrix stayed in effect. A save now clears every optional setting it leaves out (`description`, `itemsField`, `notificationChannel`, `numberFormat`, `matrix`, `statusField`).
+
 ### Changed
 
 - Database: new `statusField` column on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).

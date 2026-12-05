@@ -159,8 +159,17 @@ export class ApprovalService {
     await this.requireChannel(values.notificationChannel);
     const Processes = this.store.model("mhdApprovalProcesses");
     const row = await this.transaction(async (transaction) => {
-      // Optional settings left out of the input are cleared, not kept from the saved row.
-      const row = { ...values, statusField: values.statusField ?? null };
+      // Optional settings left out of the input are cleared, not kept from the saved row
+      // (the editor leaves out a setting that was emptied).
+      const row = {
+        ...values,
+        description: values.description ?? null,
+        itemsField: values.itemsField ?? null,
+        notificationChannel: values.notificationChannel ?? null,
+        numberFormat: values.numberFormat ?? null,
+        matrix: values.matrix ?? null,
+        statusField: values.statusField ?? null,
+      };
       if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
       const existing = await Processes.findOne({
         where: { id },

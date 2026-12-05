@@ -12,6 +12,7 @@ import {
   type Transition,
   type UserId,
 } from "./engine";
+import { StatusWriter } from "./status-field";
 
 /** Reviewers who got a new pending task, and those whose pending task was cancelled. */
 export interface TaskChanges {
@@ -24,7 +25,11 @@ export interface TaskChanges {
  * transaction; nothing here checks permissions.
  */
 export class ApprovalStore {
-  constructor(private readonly db: Database) {}
+  readonly status: StatusWriter;
+
+  constructor(private readonly db: Database) {
+    this.status = new StatusWriter(db);
+  }
 
   model(name: string) {
     return this.db.getModel(name);
@@ -151,6 +156,15 @@ export class ApprovalStore {
       },
       { transaction },
     );
+    if (after.status !== before.status) {
+      await this.status.write(
+        request.get("sourceCollection") as string,
+        request.get("sourceKey") as string,
+        await this.status.fieldOf(request.get("processId") as number, transaction),
+        after.status,
+        transaction,
+      );
+    }
 
     await this.addEvents(requestId, transition.events, actorId, comment, transaction);
     const changes = await this.syncTasks(requestId, after, transaction);

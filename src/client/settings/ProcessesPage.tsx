@@ -117,6 +117,7 @@ export function ProcessesPage({ api }: { api: ApprovalsApi }) {
           metadata={metadata}
           process={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
+          onMetadataChanged={load}
           onSaved={() => {
             setEditing(null);
             message.success(t("Saved."));

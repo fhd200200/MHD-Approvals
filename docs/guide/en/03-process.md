@@ -84,7 +84,23 @@ On the same page:
 
 - **Keep the record locked after approval.**
 - **Design the request page:** instead of the built-in page, you design the request page with the UI editor ([details](05-pages.md#request-page)).
+- **Approval status field** (optional): below.
 - **Enable the process.**
+
+### Approval status field
+
+When you choose a field here, the plugin writes the record's **latest request status** to it every time it changes. You can then filter, sort, report and set permissions on the status in any table, like any other field.
+
+- **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned` and `withdrawn`. A record without requests keeps the field empty.
+- **The field:** a single line text or select field of the same collection, that accepts empty values (not required), not used as the title, for reviewers, in conditions or in the approval matrix.
+- **Add an approval status field:** this button creates a select field named `approval_status` with the six statuses as choices, and chooses it. It is created with your own permissions in the collection manager.
+- If a select field lacks some statuses, a warning lists them. The status is still saved, but shown as its raw value.
+- **Nobody can change the field by hand**, from the interface, the API or an import. A new record created with a value in the field (a copied or imported record) has the value removed.
+- The status is written together with the decision, and does not change "Last updated at" or "Last updated by". Workflows on "after record updated" in this collection **do run** when the status changes.
+- **Fill for existing records:** this button appears once the process is saved with the field. It writes the latest request status to records that had requests before the setting, leaves records without requests as they are, and runs no workflow.
+- If you change the field to another one or remove it, the values already written stay as they are. If the field is deleted from the collection, decisions go on and the status is no longer written.
+
+> Direct SQL is outside this protection, as it is for record locking.
 
 ## Page 4: Review
 

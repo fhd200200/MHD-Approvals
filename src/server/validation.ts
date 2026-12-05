@@ -93,6 +93,8 @@ export const processInput = z
         const error = value ? numberFormatError(value) : null;
         if (error) ctx.addIssue({ code: "custom", message: error });
       }),
+    /** A text or select field of the record that holds the latest request's status. */
+    statusField: name.optional(),
     enabled: z.boolean().default(true),
   })
   .strict()

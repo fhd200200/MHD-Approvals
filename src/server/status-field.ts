@@ -1,5 +1,5 @@
 import type { Database, Transaction } from "@nocobase/database";
-import { Op } from "@nocobase/database";
+import { Op, Transaction as SequelizeTransaction } from "@nocobase/database";
 import type { RequestStatus } from "./engine";
 import { isSourceCollection, primaryKey } from "./metadata";
 
@@ -62,6 +62,8 @@ export class StatusWriter {
       where: { [primaryKey(collection)]: sourceKey },
       attributes: [primaryKey(collection), field],
       transaction,
+      // Held until commit: a backfill of this record waits for the decision (see `backfill`).
+      lock: transaction.LOCK.UPDATE,
     });
     if (!current || current.get(field) === status) return;
     await this.db.getRepository(collectionName).update({
@@ -93,38 +95,66 @@ export class StatusWriter {
       where: { collectionName, [Op.or]: [{ id: processId }, { statusField: field }] },
       attributes: ["id"],
     });
-    const requests = await this.db.getModel("mhdApprovalRequests").findAll({
-      where: {
-        sourceCollection: collectionName,
-        processId: { [Op.in]: writers.map((p) => p.get("id")) },
-      },
-      attributes: ["id", "sourceKey", "status"],
-      order: [["id", "DESC"]],
-      raw: true,
-    });
-    const latest = new Map<string, string>();
-    for (const r of requests as unknown as Array<{ sourceKey: string; status: string }>) {
-      if (!latest.has(r.sourceKey)) latest.set(r.sourceKey, r.status);
-    }
-    const byStatus = new Map<string, string[]>();
-    for (const [key, status] of latest)
-      byStatus.set(status, [...(byStatus.get(status) ?? []), key]);
-
-    const pk = primaryKey(collection);
-    let updated = 0;
-    for (const [status, keys] of byStatus) {
-      for (let i = 0; i < keys.length; i += BACKFILL_BATCH) {
-        const batch = keys.slice(i, i + BACKFILL_BATCH);
-        const [count] = await collection.model.update({ [field]: status } as never, {
-          where: {
-            [pk]: { [Op.in]: batch },
-            [Op.or]: [{ [field]: null }, { [field]: { [Op.ne]: status } }],
-          },
-          hooks: false,
-          silent: true,
-        });
-        updated += count;
+    const processIds = writers.map((p) => p.get("id"));
+    const latestOf = async (keys?: string[], transaction?: Transaction) => {
+      const requests = await this.db.getModel("mhdApprovalRequests").findAll({
+        where: {
+          sourceCollection: collectionName,
+          processId: { [Op.in]: processIds },
+          ...(keys ? { sourceKey: { [Op.in]: keys } } : {}),
+        },
+        attributes: ["id", "sourceKey", "status"],
+        order: [["id", "DESC"]],
+        raw: true,
+        ...(transaction ? { transaction } : {}),
+      });
+      const latest = new Map<string, string>();
+      for (const r of requests as unknown as Array<{ sourceKey: string; status: string }>) {
+        if (!latest.has(r.sourceKey)) latest.set(r.sourceKey, r.status);
       }
+      return latest;
+    };
+    const latest = await latestOf();
+
+    // Each batch locks its records, then reads their latest status again: a decision that
+    // committed since the first read wins, and one in progress (it holds its record's row
+    // lock, see `write`) is waited for.
+    const pk = primaryKey(collection);
+    const keys = [...latest.keys()];
+    let updated = 0;
+    for (let i = 0; i < keys.length; i += BACKFILL_BATCH) {
+      const batch = keys.slice(i, i + BACKFILL_BATCH);
+      updated += await this.db.sequelize.transaction(
+        { isolationLevel: SequelizeTransaction.ISOLATION_LEVELS.READ_COMMITTED },
+        async (transaction) => {
+          await collection.model.findAll({
+            where: { [pk]: { [Op.in]: batch } },
+            attributes: [pk],
+            order: [[pk, "ASC"]],
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          });
+          const now = await latestOf(batch, transaction);
+          const byStatus = new Map<string, string[]>();
+          for (const [key, status] of now) {
+            byStatus.set(status, [...(byStatus.get(status) ?? []), key]);
+          }
+          let count = 0;
+          for (const [status, group] of byStatus) {
+            const [n] = await collection.model.update({ [field]: status } as never, {
+              where: {
+                [pk]: { [Op.in]: group },
+                [Op.or]: [{ [field]: null }, { [field]: { [Op.ne]: status } }],
+              },
+              hooks: false,
+              silent: true,
+              transaction,
+            });
+            count += n;
+          }
+          return count;
+        },
+      );
     }
     return { updated, records: latest.size };
   }

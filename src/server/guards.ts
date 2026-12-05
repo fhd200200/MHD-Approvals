@@ -294,11 +294,6 @@ export class LockGuards {
     const model = options.model;
     const name = model?.name;
     if (!name || !model || !(await this.watched(name, options.transaction))) return;
-    await this.requireNoStatusValues(
-      name,
-      Object.keys(values).filter((f) => values[f] !== undefined && values[f] !== null),
-      options,
-    );
     await this.requireTransaction(name, options.transaction);
 
     const keySets: string[][] = [];
@@ -321,8 +316,32 @@ export class LockGuards {
               ? { transaction: options.transaction, lock: options.transaction.LOCK.UPDATE }
               : {}),
           });
+    await this.checkUpsertStatus(name, values, existing, options);
     const instances = options.instance ? [...existing, options.instance] : existing;
     await this.check(name, instances, options.transaction);
+  }
+
+  /**
+   * An upsert may not change a status field: compared with each row it may overwrite (an
+   * unchanged value passes, `null` included). Without such a row it inserts, and a new
+   * record cannot start with a status.
+   */
+  private async checkUpsertStatus(
+    name: string,
+    values: Data,
+    existing: Model[],
+    options: WriteOptions,
+  ): Promise<void> {
+    const fields = await this.statusFieldsOf(name, options.transaction);
+    for (const field of fields) {
+      if (values[field] === undefined) continue;
+      const value = values[field];
+      const changes =
+        existing.length === 0
+          ? value !== null
+          : existing.some((row) => !sameValue(row.get(field), value));
+      if (changes) throw protectedError(field);
+    }
   }
 
   /**
@@ -425,6 +444,13 @@ export class LockGuards {
     const locked = await this.store.lockedKeys(name, [...keys, ...markers], transaction);
     if (locked.size > 0) throw lockedError(locked);
   }
+}
+
+/** Whether two stored values are equal (`null` and `undefined` are both "empty"). */
+function sameValue(a: unknown, b: unknown): boolean {
+  const empty = (v: unknown) => v === null || v === undefined;
+  if (empty(a) || empty(b)) return empty(a) && empty(b);
+  return String(a) === String(b);
 }
 
 function protectedError(field?: string): ApprovalError {

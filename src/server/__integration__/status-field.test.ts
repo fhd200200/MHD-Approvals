@@ -397,3 +397,58 @@ describe("status field: filling existing records", () => {
     expect((again.data as { updated: number }).updated).toBe(0);
   });
 });
+
+describe("status field: review findings", () => {
+  it("an upsert cannot clear a finished request's status, and may send it unchanged", async () => {
+    const o = await newOrder("SF-13");
+    const r = await submit(recordProcess, o.id);
+    await act("manager", "decide", {
+      requestId: r.id,
+      version: r.version,
+      decision: "reject",
+      comment: "x",
+    });
+    // Rejected: the record's lock is released, so only the status guard stands.
+    expect(await statusOf(o.id)).toBe("rejected");
+    const Orders = w.app.db.getModel("orders");
+    await expect(
+      w.app.db.sequelize.transaction((transaction) =>
+        Orders.upsert({ id: o.id, approval_status: null }, { transaction }),
+      ),
+    ).rejects.toMatchObject({ code: "STATUS_FIELD_PROTECTED" });
+    expect(await statusOf(o.id)).toBe("rejected");
+    await w.app.db.sequelize.transaction((transaction) =>
+      Orders.upsert({ id: o.id, approval_status: "rejected", note: "kept" }, { transaction }),
+    );
+    expect((await order(o.id))?.get("note")).toBe("kept");
+  });
+
+  it("a backfill running during a decision does not overwrite the decision's status", async () => {
+    const o = await newOrder("SF-14");
+    const r = await submit(recordProcess, o.id);
+    // As if submitted before the process had the field: still empty, so the backfill fills it.
+    await w.app.db
+      .getModel("orders")
+      .update({ approval_status: null }, { where: { id: o.id }, hooks: false });
+    expect(await statusOf(o.id)).toBeNull();
+
+    // A decision in progress: the request is approved and the status written, not committed.
+    const t = await w.app.db.sequelize.transaction({ isolationLevel: "READ COMMITTED" as never });
+    await w.app.db
+      .getModel("mhdApprovalRequests")
+      .update({ status: "approved" }, { where: { id: r.id }, transaction: t });
+    await plugin.service.store.status.write(
+      "orders",
+      String(o.id),
+      "approval_status",
+      "approved",
+      t,
+    );
+
+    const backfill = plugin.service.store.status.backfill(recordProcess);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await t.commit();
+    await backfill;
+    expect(await statusOf(o.id)).toBe("approved");
+  });
+});

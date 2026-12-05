@@ -123,6 +123,24 @@ describe("status field: process settings", () => {
     expect(r.error?.message).toContain(message);
   });
 
+  it("refuses a required field: new records would fail to save", async () => {
+    await w.app.db.getRepository("collections.fields", "orders").create({
+      values: {
+        name: "requiredState",
+        type: "string",
+        interface: "input",
+        allowNull: false,
+        defaultValue: "x",
+      },
+      context: {},
+    });
+    const r = await call(root, "saveProcess", {
+      values: recordValues(w, { statusField: "requiredState" }),
+    });
+    expect(r.status).toBe(422);
+    expect(r.error?.message).toContain("cannot be required");
+  });
+
   it("refuses a field used by a step condition", async () => {
     const values = recordValues(w, { statusField: "note" });
     values.steps[0] = {

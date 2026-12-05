@@ -202,6 +202,9 @@ function validateStatusField(source: Collection, input: ProcessInput): void {
   if (f.options.primaryKey || f.options.unique || name === primaryKey(source)) {
     fail("cannot be a key or a unique field.");
   }
+  // New records start without a status (the guard drops a value they are given), so the
+  // field must accept empty values.
+  if (f.options.allowNull === false) fail("must accept empty values (it cannot be required).");
   const used = new Set<string>([input.titleField]);
   for (const step of input.steps) {
     if (step.reviewerField) used.add(step.reviewerField.split(".")[0] as string);

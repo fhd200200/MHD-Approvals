@@ -92,7 +92,7 @@ On the same page:
 When you choose a field here, the plugin writes the record's **latest request status** to it every time it changes. You can then filter, sort, report and set permissions on the status in any table, like any other field.
 
 - **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned` and `withdrawn`. A record without requests keeps the field empty.
-- **The field:** a single line text or select field of the same collection, not used as the title, for reviewers, in conditions or in the approval matrix.
+- **The field:** a single line text or select field of the same collection, that accepts empty values (not required), not used as the title, for reviewers, in conditions or in the approval matrix.
 - **Add an approval status field:** this button creates a select field named `approval_status` with the six statuses as choices, and chooses it. It is created with your own permissions in the collection manager.
 - If a select field lacks some statuses, a warning lists them. The status is still saved, but shown as its raw value.
 - **Nobody can change the field by hand**, from the interface, the API or an import. A new record created with a value in the field (a copied or imported record) has the value removed.

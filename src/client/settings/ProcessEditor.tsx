@@ -276,7 +276,13 @@ export function ProcessEditor({
                 value: c.name,
                 label: `${c.title} (${c.name})`,
               }))}
-              onChange={() => form.setFieldsValue({ itemsField: undefined, titleField: undefined })}
+              onChange={() =>
+                form.setFieldsValue({
+                  itemsField: undefined,
+                  titleField: undefined,
+                  statusField: undefined,
+                })
+              }
             />
           </Form.Item>
           <Form.Item

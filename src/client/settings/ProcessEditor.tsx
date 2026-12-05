@@ -16,7 +16,14 @@ import {
 } from "antd";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, ApprovalsApi, Metadata, MetadataField, ProcessRow } from "../api";
+import type {
+  ApiError,
+  ApprovalsApi,
+  Metadata,
+  MetadataField,
+  ProcessRow,
+  RequestStatus,
+} from "../api";
 import { STATUS_TEXT } from "../submit/options";
 import { NS } from "../locale";
 import { formatNumber, numberFormatError } from "../../shared/numbering";
@@ -30,9 +37,13 @@ import {
   cancelGuardChoices,
   fieldChoices,
   isComparable,
+  itemStatusChoices,
   missingStatusChoices,
   statusFieldDefinition,
+  ITEM_STATUS_FIELD_NAME,
+  ITEM_STATUS_VALUES,
   STATUS_FIELD_NAME,
+  STATUS_VALUES,
   toFormValues,
   toProcessInput,
   usesMatrixInitiators,
@@ -118,6 +129,9 @@ export function ProcessEditor({
   const collection = metadata.collections.find((c) => c.name === collectionName);
   const fields = collection?.fields ?? [];
   const choices = fieldChoices(fields);
+  const itemsField = Form.useWatch("itemsField", form) ?? initialValues.itemsField;
+  const itemsLink = fields.find((f) => f.name === itemsField && f.type === "hasMany");
+  const itemsCollection = metadata.collections.find((c) => c.name === itemsLink?.target);
   const fieldOptions = (list: typeof fields) =>
     list.map((f) => ({ value: f.name, label: `${f.title} (${f.name})` }));
   const userOptions = metadata.users.map((u) => ({ value: u.id, label: u.name }));
@@ -213,6 +227,14 @@ export function ProcessEditor({
             ? (fields.find((f) => f.name === v.statusField)?.title ?? v.statusField)
             : t("None")}
         </Descriptions.Item>
+        {v.mode === "items" && (
+          <Descriptions.Item label={t("Item status field")}>
+            {v.itemStatusField
+              ? (itemsCollection?.fields.find((f) => f.name === v.itemStatusField)?.title ??
+                v.itemStatusField)
+              : t("None")}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t("Block cancelling while records exist in")}>
           {v.cancelGuard
             ? (cancelGuardChoices(metadata.collections, v.collectionName).find(
@@ -289,6 +311,7 @@ export function ProcessEditor({
                   itemsField: undefined,
                   titleField: undefined,
                   statusField: undefined,
+                  itemStatusField: undefined,
                   cancelGuard: undefined,
                 })
               }
@@ -300,6 +323,7 @@ export function ProcessEditor({
             extra={t("Decide on the whole record, or on each line item separately.")}
           >
             <Radio.Group
+              onChange={() => form.setFieldsValue({ itemStatusField: undefined })}
               options={[
                 { value: "record", label: t("Whole record") },
                 { value: "items", label: t("Line items") },
@@ -313,7 +337,10 @@ export function ProcessEditor({
               extra={t("The one-to-many field that holds the line items.")}
               rules={required}
             >
-              <Select options={fieldOptions(choices.itemsFields)} />
+              <Select
+                options={fieldOptions(choices.itemsFields)}
+                onChange={() => form.setFieldsValue({ itemStatusField: undefined })}
+              />
             </Form.Item>
           )}
           <Form.Item
@@ -480,6 +507,7 @@ export function ProcessEditor({
             <Switch />
           </Form.Item>
           <StatusFieldSetting
+            kind={RECORD_STATUS}
             api={api}
             process={process}
             collectionName={collectionName}
@@ -487,6 +515,18 @@ export function ProcessEditor({
             options={fieldOptions(choices.statusFields)}
             onMetadataChanged={onMetadataChanged}
           />
+          {mode === "items" && itemsCollection && (
+            <StatusFieldSetting
+              kind={ITEM_STATUS}
+              api={api}
+              process={process}
+              collectionName={itemsCollection.name}
+              fields={itemsCollection.fields}
+              options={fieldOptions(itemStatusChoices(itemsCollection.fields))}
+              onMetadataChanged={onMetadataChanged}
+            />
+          )}
+          <FillStatusButton api={api} process={process} />
           <Form.Item
             name="cancelGuard"
             label={t("Block cancelling while records exist in")}
@@ -514,12 +554,52 @@ export function ProcessEditor({
   );
 }
 
+/** What differs between the record's status field and the items' status field. */
+interface StatusFieldKind {
+  /** The form field holding the setting. */
+  name: "statusField" | "itemStatusField";
+  /** The name and title of the field the editor creates. */
+  fieldName: string;
+  fieldTitle: string;
+  values: readonly RequestStatus[];
+  label: string;
+  extra: string;
+  createLabel: string;
+  /** Test ids: "mhd-status-field" or "mhd-item-status-field", and so on. */
+  testId: "" | "item-";
+}
+
+const RECORD_STATUS: StatusFieldKind = {
+  name: "statusField",
+  fieldName: STATUS_FIELD_NAME,
+  fieldTitle: "Approval status",
+  values: STATUS_VALUES,
+  label: "Approval status field",
+  extra:
+    "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.",
+  createLabel: "Add an approval status field",
+  testId: "",
+};
+
+const ITEM_STATUS: StatusFieldKind = {
+  name: "itemStatusField",
+  fieldName: ITEM_STATUS_FIELD_NAME,
+  fieldTitle: "Item status",
+  values: ITEM_STATUS_VALUES,
+  label: "Item status field",
+  extra:
+    "Optional. A text or select field of the line items that holds each item's status (in_review, approved, rejected, returned, withdrawn, cancelled), so that you can filter and report on the items, e.g. the approved items still to be received. Only the approval process can change it.",
+  createLabel: "Add an item status field",
+  testId: "item-",
+};
+
 /**
- * The approval status field: a text or select field of the record that the plugin keeps
- * set to the latest request's status. The editor can add a ready select field, and fill
- * the field for records that already have requests.
+ * A status field the plugin keeps up to date: the record's (the latest request's status) or,
+ * in line items mode, the items' (each item's status). The editor can add a ready select
+ * field, and add the choices a select field is missing.
  */
 function StatusFieldSetting({
+  kind,
   api,
   process,
   collectionName,
@@ -527,22 +607,25 @@ function StatusFieldSetting({
   options,
   onMetadataChanged,
 }: {
+  kind: StatusFieldKind;
   api: ApprovalsApi;
   process: ProcessRow | null;
+  /** The collection holding the field: the record's, or the items'. */
   collectionName: string | undefined;
   fields: MetadataField[];
   options: Array<{ value: string; label: string }>;
   onMetadataChanged?: () => Promise<void>;
 }) {
   const { t } = useTranslation(NS);
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const form = Form.useFormInstance<FormValues>();
-  const value = Form.useWatch("statusField", form) as string | undefined;
-  const [busy, setBusy] = useState<"create" | "fill" | "choices" | null>(null);
+  const value = Form.useWatch(kind.name, form) as string | undefined;
+  const [busy, setBusy] = useState<"create" | "choices" | null>(null);
   const field = fields.find((f) => f.name === value);
-  const missing = missingStatusChoices(field);
-  const existing = fields.find((f) => f.name === STATUS_FIELD_NAME);
-  const saved = !!process?.statusField && process.statusField === value;
+  const missing = missingStatusChoices(field, kind.values);
+  const existing = fields.find((f) => f.name === kind.fieldName);
+  const previous = process?.[kind.name];
+  const id = (what: string) => `mhd-${what.replace("{}", kind.testId)}`;
 
   const create = async () => {
     if (!collectionName) return;
@@ -550,10 +633,15 @@ function StatusFieldSetting({
     try {
       await api.createField(
         collectionName,
-        statusFieldDefinition(t("Approval status"), (s) => t(STATUS_TEXT[s])),
+        statusFieldDefinition(
+          t(kind.fieldTitle),
+          (s) => t(STATUS_TEXT[s]),
+          kind.fieldName,
+          kind.values,
+        ),
       );
       await onMetadataChanged?.();
-      form.setFieldsValue({ statusField: STATUS_FIELD_NAME });
+      form.setFieldsValue({ [kind.name]: kind.fieldName });
       message.success(t("The field was added."));
     } catch (e) {
       message.error((e as ApiError).message ?? t("Something went wrong."));
@@ -580,75 +668,36 @@ function StatusFieldSetting({
     }
   };
 
-  const fill = () => {
-    if (!process) return;
-    modal.confirm({
-      title: t("Fill the field for existing records?"),
-      content: t(
-        "Records that already have requests get the status of their latest request. Records without requests are not changed, and no workflow runs.",
-      ),
-      onOk: async () => {
-        setBusy("fill");
-        try {
-          const result = await api.backfillStatus(process.id);
-          message.success(t("{{count}} records updated.", { count: result.updated }));
-        } catch (e) {
-          message.error((e as ApiError).message ?? t("Something went wrong."));
-        } finally {
-          setBusy(null);
-        }
-      },
-    });
-  };
-
   return (
     <>
-      <Form.Item
-        name="statusField"
-        label={t("Approval status field")}
-        extra={t(
-          "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.",
-        )}
-      >
+      <Form.Item name={kind.name} label={t(kind.label)} extra={t(kind.extra)}>
         <Select
           allowClear
           showSearch
           optionFilterProp="label"
           placeholder={t("None")}
           options={options}
-          data-testid="mhd-status-field"
+          data-testid={id("{}status-field")}
         />
       </Form.Item>
-      <Space wrap style={{ marginTop: -12, marginBottom: 16 }}>
-        {!existing && collectionName && (
+      {!existing && collectionName && (
+        <Space wrap style={{ marginTop: -12, marginBottom: 16 }}>
           <Button
             size="small"
             loading={busy === "create"}
             onClick={create}
-            data-testid="mhd-create-status-field"
+            data-testid={id("create-{}status-field")}
           >
-            {t("Add an approval status field")}
+            {t(kind.createLabel)}
           </Button>
-        )}
-        {process && value && (
-          <Button
-            size="small"
-            disabled={!saved}
-            loading={busy === "fill"}
-            onClick={fill}
-            title={saved ? undefined : t("Save the process first.")}
-            data-testid="mhd-fill-status-field"
-          >
-            {t("Fill for existing records")}
-          </Button>
-        )}
-      </Space>
+        </Space>
+      )}
       {missing.length > 0 && (
         <Alert
           type="warning"
           showIcon
           style={{ marginBottom: 16 }}
-          data-testid="mhd-status-choices-warning"
+          data-testid={id("{}status-choices-warning")}
           message={t("This select field has no choice for: {{values}}", {
             values: missing.join(", "),
           })}
@@ -660,14 +709,14 @@ function StatusFieldSetting({
               size="small"
               loading={busy === "choices"}
               onClick={addChoices}
-              data-testid="mhd-add-status-choices"
+              data-testid={id("add-{}status-choices")}
             >
               {t("Add the missing choices")}
             </Button>
           }
         />
       )}
-      {process?.statusField && process.statusField !== value && (
+      {previous && previous !== value && (
         <Alert
           type="info"
           showIcon
@@ -676,6 +725,67 @@ function StatusFieldSetting({
         />
       )}
     </>
+  );
+}
+
+/**
+ * Fills the status fields (the record's and the items') for records that already have
+ * requests. Offered once the process is saved with the fields as they are in the form.
+ */
+function FillStatusButton({ api, process }: { api: ApprovalsApi; process: ProcessRow | null }) {
+  const { t } = useTranslation(NS);
+  const { message, modal } = App.useApp();
+  const form = Form.useFormInstance<FormValues>();
+  const statusField = Form.useWatch("statusField", form) as string | undefined;
+  const itemStatusField = Form.useWatch("itemStatusField", form) as string | undefined;
+  const mode = Form.useWatch("mode", form) as FormValues["mode"] | undefined;
+  const [busy, setBusy] = useState(false);
+  const items = mode === "items" ? itemStatusField : undefined;
+  if (!process || (!statusField && !items)) return null;
+  const saved =
+    (process.statusField ?? undefined) === statusField &&
+    (process.itemStatusField ?? undefined) === items;
+
+  const fill = () => {
+    modal.confirm({
+      title: t("Fill the fields for existing records?"),
+      content: t(
+        "Records that already have requests get the status of their latest request, and their items the status of each item in that request. Records and items without requests are not changed, and no workflow runs.",
+      ),
+      onOk: async () => {
+        setBusy(true);
+        try {
+          const result = await api.backfillStatus(process.id);
+          message.success(
+            items
+              ? t("{{count}} records and {{items}} items updated.", {
+                  count: result.updated,
+                  items: result.items,
+                })
+              : t("{{count}} records updated.", { count: result.updated }),
+          );
+        } catch (e) {
+          message.error((e as ApiError).message ?? t("Something went wrong."));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
+
+  return (
+    <Space wrap style={{ marginBottom: 16 }}>
+      <Button
+        size="small"
+        disabled={!saved}
+        loading={busy}
+        onClick={fill}
+        title={saved ? undefined : t("Save the process first.")}
+        data-testid="mhd-fill-status-field"
+      >
+        {t("Fill for existing records")}
+      </Button>
+    </Space>
   );
 }
 

@@ -34,6 +34,8 @@ export interface ProcessRow {
   matrix?: ProcessMatrix | null;
   /** A text or select field of the record that the plugin keeps set to the latest status. */
   statusField?: string | null;
+  /** Line items mode: a text or select field of the items, kept set to each item's status. */
+  itemStatusField?: string | null;
   /** Cancelling an approved request is refused while records of this collection point to it. */
   cancelGuard?: CancelGuard | null;
   enabled: boolean;
@@ -87,10 +89,12 @@ export type ProcessInput = Omit<
   | "numberFormat"
   | "matrix"
   | "statusField"
+  | "itemStatusField"
   | "cancelGuard"
 > & {
   numberFormat?: string;
   statusField?: string;
+  itemStatusField?: string;
   cancelGuard?: CancelGuard;
   matrix?: ProcessMatrix;
   description?: string;
@@ -297,7 +301,7 @@ export class ApprovalsApi {
   deleteProcess = (id: number) => this.call<{ id: number }>("deleteProcess", { id });
   metadata = () => this.call<Metadata>("metadata");
   backfillStatus = (id: number) =>
-    this.call<{ updated: number; records: number }>("backfillStatus", { id });
+    this.call<{ updated: number; records: number; items: number }>("backfillStatus", { id });
 
   /**
    * Adds a field to a collection through NocoBase's collection manager, with the user's own

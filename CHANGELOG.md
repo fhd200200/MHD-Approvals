@@ -15,13 +15,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with the six statuses as choices, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
 - A field that is deleted from the collection is skipped with a warning in the log: decisions go on.
 
+- Item status field: a line items process can name a single line text or select field of its items (`itemStatusField`), and the plugin keeps it set to each item's status: `in_review`, `approved` (when the request is completed), `rejected` (at once), `returned` and `withdrawn` (undecided items only; rejected items stay `rejected`), and `cancelled`. It is written in the same transaction as each change, one item at a time, so the items collection's "after record updated" workflows run once per changed item; `updatedAt` and `updatedBy` do not change. It has the same protection as the approval status field.
+- Process editor: "Add an item status field" creates a ready select field (`item_approval_status`), with "Add the missing choices" as for the status field. "Fill for existing records" now fills both fields (`backfillStatus` returns `items` too).
+
 ### Fixed
 
-- Process editor: emptying an optional setting and saving kept the old value. A cleared request number format, notification channel (notifications went on), description, or a turned-off approval matrix stayed in effect. A save now clears every optional setting it leaves out (`description`, `itemsField`, `notificationChannel`, `numberFormat`, `matrix`, `statusField`).
+- Process editor: emptying an optional setting and saving kept the old value. A cleared request number format, notification channel (notifications went on), description, or a turned-off approval matrix stayed in effect. A save now clears every optional setting it leaves out (`description`, `itemsField`, `notificationChannel`, `numberFormat`, `matrix`, `statusField`, `itemStatusField`).
 
 ### Changed
 
-- Database: new `statusField` and `cancelGuard` columns on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
+- Database: new `statusField`, `itemStatusField` and `cancelGuard` columns on processes. After updating the plugin, run the upgrade (Plugin Manager, or `yarn nocobase upgrade`).
 
 ## [1.0.0-beta.10] - 2026-12-04
 

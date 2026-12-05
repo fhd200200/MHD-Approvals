@@ -58,6 +58,8 @@ export interface FormValues {
   customPage: boolean;
   /** The record's field that holds the latest request's status (written by the plugin). */
   statusField?: string;
+  /** Line items mode: the items' field kept set to each item's status. */
+  itemStatusField?: string;
   /** Cancel guard as "collection.field" (names have no dots), see `cancelGuardChoices`. */
   cancelGuard?: string;
   enabled: boolean;
@@ -204,6 +206,7 @@ export function toFormValues(row: ProcessRow): FormValues {
     lockAfterApproval: row.lockAfterApproval,
     customPage: row.customPage ?? false,
     statusField: row.statusField ?? undefined,
+    itemStatusField: row.itemStatusField ?? undefined,
     cancelGuard: row.cancelGuard
       ? `${row.cancelGuard.collectionName}.${row.cancelGuard.field}`
       : undefined,
@@ -285,6 +288,9 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
     ...(values.useMatrix ? { matrix: toMatrixInput(values.matrix) } : {}),
     customPage: values.customPage,
     ...(values.statusField ? { statusField: values.statusField } : {}),
+    ...(values.mode === "items" && values.itemStatusField
+      ? { itemStatusField: values.itemStatusField }
+      : {}),
     ...(values.cancelGuard ? { cancelGuard: parseCancelGuard(values.cancelGuard) } : {}),
     enabled: values.enabled,
   };
@@ -314,6 +320,11 @@ export function fieldChoices(fields: MetadataField[]) {
     // Text and select fields (the server also refuses fields the process itself uses).
     statusFields: scalar.filter((f) => f.type === "string"),
   };
+}
+
+/** Item status field choices: text and select fields of the items (the server checks more). */
+export function itemStatusChoices(itemFields: MetadataField[]): MetadataField[] {
+  return itemFields.filter((f) => !f.target && f.type === "string");
 }
 
 /** The form's "collection.field" cancel guard as the server takes it. */
@@ -358,29 +369,45 @@ export const STATUS_VALUES: readonly RequestStatus[] = [
 export const STATUS_FIELD_NAME = "approval_status";
 
 /**
+ * The values written to the item status field, in order: an item is never partially
+ * approved. They are request statuses, so they share their labels.
+ */
+export const ITEM_STATUS_VALUES: readonly RequestStatus[] = STATUS_VALUES.filter(
+  (v) => v !== "partially_approved",
+);
+
+/** The name of the item status field the editor creates. */
+export const ITEM_STATUS_FIELD_NAME = "item_approval_status";
+
+/**
  * The status values a select field does not offer as choices. They are still stored, but
  * shown as raw values. A text field (no choices) needs none.
  */
-export function missingStatusChoices(field: MetadataField | undefined): RequestStatus[] {
+export function missingStatusChoices(
+  field: MetadataField | undefined,
+  values: readonly RequestStatus[] = STATUS_VALUES,
+): RequestStatus[] {
   if (!field?.enum) return [];
   const offered = new Set(field.enum.map((o) => String(o.value)));
-  return STATUS_VALUES.filter((v) => !offered.has(v));
+  return values.filter((v) => !offered.has(v));
 }
 
 /** A select field for the collection manager, with a choice (and its label) per status. */
 export function statusFieldDefinition(
   title: string,
   label: (status: RequestStatus) => string,
+  name = STATUS_FIELD_NAME,
+  values: readonly RequestStatus[] = STATUS_VALUES,
 ): Record<string, unknown> {
   return {
-    name: STATUS_FIELD_NAME,
+    name,
     type: "string",
     interface: "select",
     uiSchema: {
       type: "string",
       title,
       "x-component": "Select",
-      enum: STATUS_VALUES.map((value) => ({ value, label: label(value) })),
+      enum: values.map((value) => ({ value, label: label(value) })),
     },
   };
 }

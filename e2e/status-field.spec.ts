@@ -13,11 +13,16 @@ let adminToken = "";
 test.beforeAll(async ({ request }) => {
   adminToken = await signIn(request, ADMIN.account, ADMIN.password);
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
+  await admin("roles:create", {
+    name: "e2e_sf_viewer",
+    title: "Viewer",
+    strategy: { actions: ["view"] },
+  });
   await admin("users:create", {
     username: "sf_boss",
     nickname: "sf_boss",
     password: PASSWORD,
-    roles: ["member"],
+    roles: ["e2e_sf_viewer"],
   });
   await admin("collections:create", {
     name: "e2e_sf",

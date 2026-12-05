@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.11] - 2026-12-05
+
 ### Added
 
 - Cancel an approved request: users whose role has the new **pm.mhd-approvals.cancel** permission can cancel an approved or partially approved request with a required reason ("Cancel approval" on the request page and in the approval actions block; `cancel` in the API). The request becomes `cancelled`, which is final: the record cannot be submitted again (`ALREADY_CANCELLED`). Items keep their decisions and show "Cancelled"; the record's locks stay as the approval left them. The timeline records who cancelled and why, the submitter and the reviewers who decided are notified, the status field becomes `cancelled`, and workflows can listen to the new `cancelled` approval event (for example to release stock).
@@ -12,7 +14,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - Approval status field: a process can name a single line text or select field of its collection (`statusField`), and the plugin keeps it set to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`), in the same transaction as each change. Tables, filters, reports, permissions and linkage rules can then use the status like any field. The write does not change `updatedAt` or `updatedBy`, passes the record lock, and runs the collection's "after record updated" workflows.
 - Only the plugin can change the field: an update, bulk update or upsert that changes it is refused (`STATUS_FIELD_PROTECTED`), and a new record's value is removed (so that copying or importing records still works).
-- Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with the six statuses as choices, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
+- Process editor: "Add an approval status field" creates a ready select field (`approval_status`) with every status as a choice, with the user's own collection manager permissions; a warning names statuses a chosen select field has no choice for; "Fill for existing records" (`backfillStatus`) writes the latest status to records that already have requests, without running workflows.
 - A field that is deleted from the collection is skipped with a warning in the log: decisions go on.
 
 - Item status field: a line items process can name a single line text or select field of its items (`itemStatusField`), and the plugin keeps it set to each item's status: `in_review`, `approved` (when the request is completed), `rejected` (at once), `returned` and `withdrawn` (undecided items only; rejected items stay `rejected`), and `cancelled`. It is written in the same transaction as each change, one item at a time, so the items collection's "after record updated" workflows run once per changed item; `updatedAt` and `updatedBy` do not change. It has the same protection as the approval status field.

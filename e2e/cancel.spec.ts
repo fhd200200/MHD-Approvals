@@ -27,12 +27,12 @@ test.beforeAll(async ({ request }) => {
   const admin = <T>(action: string, data?: unknown) => call<T>(request, adminToken, action, data);
   await admin("roles:create", {
     name: "e2e_cx_viewer",
-    title: "Viewer",
+    title: "Contract viewer",
     strategy: { actions: ["view"] },
   });
   await admin("roles:create", {
     name: "e2e_cx_canceller",
-    title: "Canceller",
+    title: "Contract canceller",
     strategy: { actions: ["view"] },
     snippets: ["pm.mhd-approvals.cancel"],
   });

@@ -286,4 +286,79 @@ describe("item status field: filling existing records", () => {
     const again = await call(root, "backfillStatus", { id });
     expect(again.data).toMatchObject({ items: 0 });
   });
+
+  it("a backfill running during a decision does not overwrite the decision's item status", async () => {
+    const order = await newOrder("IS-7", 2);
+    const ids = order.lines.map((l) => l.id);
+    const r = await submit(processId, order.id);
+    // As if submitted before the process had the field: empty, so the backfill fills it.
+    await w.app.db
+      .getModel("orderLines")
+      .update({ item_approval_status: null }, { where: { id: ids }, hooks: false });
+
+    // A decision in progress: the first item is rejected and its status written, not committed.
+    const t = await w.app.db.sequelize.transaction({ isolationLevel: "READ COMMITTED" as never });
+    await w.app.db
+      .getModel("mhdApprovalItems")
+      .update(
+        { status: "rejected" },
+        { where: { requestId: r.id, itemKey: String(ids[0]) }, transaction: t },
+      );
+    await plugin.service.store.status.writeItems(
+      "orderLines",
+      "item_approval_status",
+      [{ key: String(ids[0]), status: "rejected" }],
+      t,
+    );
+
+    const backfill = plugin.service.store.status.backfill(processId);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await t.commit();
+    await backfill;
+    expect(await lineStatuses(ids)).toEqual(["rejected", "in_review"]);
+  });
+
+  it("fills only the items of processes using the same items field", async () => {
+    // Another items field of the same collection, whose items have a field of the same name.
+    await w.app.db.getRepository("collections").create({
+      values: {
+        name: "orderNotes",
+        fields: [
+          { name: "text", type: "string" },
+          { name: "item_approval_status", type: "string", interface: "select" },
+        ],
+      },
+      context: {},
+    });
+    await w.app.db.getRepository("collections.fields", "orders").create({
+      values: { name: "notes", type: "hasMany", target: "orderNotes", foreignKey: "orderId" },
+      context: {},
+    });
+    const notes = await call(root, "saveProcess", {
+      values: values({ title: "Notes", itemsField: "notes" }),
+    });
+    expect(notes.status, JSON.stringify(notes.error)).toBe(200);
+
+    // A line without a request, and a note with the same key in a rejected request.
+    const plain = await newOrder("IS-8", 1);
+    const lineId = plain.lines[0]!.id;
+    const other = await newOrder("IS-9", 0);
+    await w.app.db.sequelize.transaction((transaction) =>
+      w.app.db
+        .getModel("orderNotes")
+        .create({ id: lineId, text: "N", orderId: other.id }, { transaction }),
+    );
+    const r = await submit((notes.data as { id: number }).id, other.id);
+    await act("manager", "decide", {
+      requestId: r.id,
+      version: r.version,
+      decision: "reject",
+      itemKeys: [lineId],
+      comment: "No",
+    });
+
+    const result = await call(root, "backfillStatus", { id: processId });
+    expect(result.status, JSON.stringify(result.error)).toBe(200);
+    expect(await lineStatuses([lineId])).toEqual([null]);
+  });
 });

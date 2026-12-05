@@ -194,7 +194,7 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - `itemStatusField` (process definition, optional, line items mode only, else `INVALID_PROCESS`): a single line text or select field of the items collection. It cannot be required (non-nullable), a key or unique field, or the foreign key linking the items to the record. A save that leaves it out clears it.
 - The plugin sets each item's field in the transaction of the submission or decision that changes it: `in_review` on submission and while undecided (an item approved at an earlier step included), `rejected` as soon as it is rejected, `approved` when the request is completed, `returned` or `withdrawn` for undecided items when the request is returned or withdrawn, and `cancelled` for every item of a cancelled request. Only the items whose value changes are written, one at a time through the repository, after locking them in key order: "after record updated" workflows run once per changed item, `updatedAt` and `updatedBy` do not change. Deleted items and a deleted field are skipped.
 - The protection is the same as for `statusField` (`STATUS_FIELD_PROTECTED`).
-- `backfillStatus` fills it for the items of each record's latest request, 50 records a batch, without hooks. Items without requests are left as they are.
+- `backfillStatus` fills it for the items of each record's latest request, 50 records a batch, without hooks. Each batch locks the items of its records first, the rows a submission or decision locks to write them, so one in progress is never overwritten. Only processes with the same items field are counted. Items without requests are left as they are.
 
 ## Workflow
 

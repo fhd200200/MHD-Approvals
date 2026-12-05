@@ -1,7 +1,7 @@
 import type { Collection, Database, Transaction } from "@nocobase/database";
 import { Op, Transaction as SequelizeTransaction } from "@nocobase/database";
 import type { ItemStatus, RequestStatus } from "./engine";
-import { bindingOf, isSourceCollection, primaryKey } from "./metadata";
+import { bindingOf, isSourceCollection, primaryKey, type Binding } from "./metadata";
 
 /**
  * Write option that marks the plugin's own write of a status field: the lock guard lets
@@ -175,18 +175,33 @@ export class StatusWriter {
       itemsField: (process.get("itemsField") as string | null) ?? undefined,
     });
     const items = binding.items ? this.db.getCollection(binding.items.collectionName) : undefined;
-    if (itemField && isSourceCollection(items) && items.getField(itemField)?.type === "string") {
-      const done = await this.backfillItems(processId, collection, items, itemField);
+    if (
+      itemField &&
+      binding.items &&
+      isSourceCollection(items) &&
+      items.getField(itemField)?.type === "string"
+    ) {
+      const done = await this.backfillItems(processId, collection, items, binding.items, itemField);
       result.items = done.updated;
       result.records = Math.max(result.records, done.records);
     }
     return result;
   }
 
-  /** The processes writing a field: this one, and those of the collection naming it too. */
-  private async writers(processId: number, collectionName: string, column: string, field: string) {
+  /**
+   * The processes writing a field: this one, and those of the collection naming it too (for
+   * an item field, through the same items field: other items are other rows).
+   */
+  private async writers(
+    processId: number,
+    collectionName: string,
+    column: string,
+    field: string,
+    itemsField?: string,
+  ) {
+    const same = itemsField ? { [column]: field, itemsField } : { [column]: field };
     const rows = await this.db.getModel("mhdApprovalProcesses").findAll({
-      where: { collectionName, [Op.or]: [{ id: processId }, { [column]: field }] },
+      where: { collectionName, [Op.or]: [{ id: processId }, same] },
       attributes: ["id"],
     });
     return rows.map((p) => p.get("id"));
@@ -280,26 +295,41 @@ export class StatusWriter {
   }
 
   /**
-   * The items of each record's latest request, with their own status. The records are locked
-   * first, as for the record field, so a decision in progress is waited for.
+   * The items of each record's latest request, with their own status. Each batch first locks
+   * the items of its records, in key order: a submission or decision that changes an item's
+   * value locks the same rows (see `writeItems`), so one in progress is waited for, and the
+   * latest request and item statuses are read after it.
    */
   private async backfillItems(
     processId: number,
     collection: Collection,
     items: Collection,
+    link: NonNullable<Binding["items"]>,
     field: string,
   ) {
-    const ids = await this.writers(processId, collection.name, "itemStatusField", field);
+    const ids = await this.writers(
+      processId,
+      collection.name,
+      "itemStatusField",
+      field,
+      link.field,
+    );
     const pk = primaryKey(collection);
+    const itemPk = primaryKey(items);
     return this.eachBatch(
       collection.name,
       ids,
       this.itemBackfillRecords,
       async (keys, transaction) => {
-        await collection.model.findAll({
+        const parents = await collection.model.findAll({
           where: { [pk]: { [Op.in]: keys } },
-          attributes: [pk],
-          order: [[pk, "ASC"]],
+          attributes: [...new Set([pk, link.sourceKey])],
+          transaction,
+        });
+        await items.model.findAll({
+          where: { [link.foreignKey]: { [Op.in]: parents.map((r) => r.get(link.sourceKey)) } },
+          attributes: [itemPk],
+          order: [[itemPk, "ASC"]],
           transaction,
           lock: transaction.LOCK.UPDATE,
         });

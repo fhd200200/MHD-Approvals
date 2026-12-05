@@ -310,6 +310,7 @@ export const AR: Record<string, string> = {
   "From step": "من المرحلة",
   "To step": "إلى المرحلة",
   "Previous request ID": "رقم الطلب السابق",
+  "Status before cancelling": "الحالة قبل الإلغاء",
   Request: "الطلب",
   "Request ID": "رقم الطلب",
   "Process ID": "رقم المسار",

@@ -205,6 +205,7 @@ function triggerVariables(t: (s: string) => string) {
         leaf("fromStep", "From step"),
         leaf("toStep", "To step"),
         leaf("previousRequestId", "Previous request ID"),
+        leaf("previousStatus", "Status before cancelling"),
       ],
     },
     {

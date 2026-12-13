@@ -169,10 +169,16 @@ export class LockGuards {
   ): Promise<boolean> {
     const own = options[STATUS_WRITE];
     if (own) {
+      // NocoBase recomputes formula fields on every save, so they show as changed (a stored
+      // "10.00" becomes 10) though they only follow the record's other values.
+      const computed = this.computedFieldsOf(name);
       const ok = instances.every((instance) => {
         const changed = instance.changed();
         // `false`: nothing changed.
-        return !instance.isNewRecord && (changed === false || changed.every((f) => f === own));
+        return (
+          !instance.isNewRecord &&
+          (changed === false || changed.every((f) => f === own || computed.has(f)))
+        );
       });
       if (!ok) throw protectedError();
       return true;
@@ -191,6 +197,17 @@ export class LockGuards {
       }
     }
     return false;
+  }
+
+  /** Fields of a collection whose value NocoBase computes on save (formula fields). */
+  private computedFieldsOf(name: string): Set<string> {
+    const names = new Set<string>();
+    const fields = this.db.getCollection(name)?.fields;
+    if (!fields) return names;
+    for (const [fieldName, field] of fields) {
+      if (field.type === "formula") names.add(fieldName);
+    }
+    return names;
   }
 
   /** The status fields of a collection among these field names. */

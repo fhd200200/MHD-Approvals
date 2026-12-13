@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DataTypes, Field, type Model } from "@nocobase/database";
 import type MhdApprovalsServer from "../plugin";
 import { call, createOrder, createWorld, idOf, type Agent, type World } from "./helpers";
 
@@ -572,5 +573,67 @@ describe("status field: review findings", () => {
       "returned",
       "in_review",
     ]);
+  });
+});
+
+describe("status field: a record with a formula field", () => {
+  /**
+   * Like NocoBase's formula field: recomputed on every save, so Sequelize marks it changed
+   * even when the result is the same (a stored decimal "200.00" set again as 200).
+   */
+  class RecomputedField extends Field {
+    get dataType() {
+      return DataTypes.DECIMAL(20, 2);
+    }
+    private recompute = (instances: Model | Model[]) => {
+      for (const instance of Array.isArray(instances) ? instances : [instances]) {
+        instance.set(this.name, Number(instance.get("total") ?? 0) * 2);
+      }
+    };
+    override bind() {
+      super.bind();
+      this.on("beforeSave", this.recompute);
+    }
+    override unbind() {
+      super.unbind();
+      this.off("beforeSave", this.recompute);
+    }
+  }
+
+  beforeAll(async () => {
+    w.app.db.registerFieldTypes({ formula: RecomputedField });
+    await w.app.db.getRepository("collections.fields", "orders").create({
+      values: { name: "doubled", type: "formula", interface: "formula" },
+      context: {},
+    });
+  });
+
+  it("writes the status: the recomputed field does not count as a change", async () => {
+    const o = await newOrder("SF-F1");
+    expect((await order(o.id))?.get("doubled")).toBeTruthy();
+    const r = await submit(recordProcess, o.id);
+    expect(await statusOf(o.id)).toBe("in_review");
+    const after = await act("manager", "decide", {
+      requestId: r.id,
+      version: r.version,
+      decision: "approve",
+    });
+    await act("fin1", "decide", {
+      requestId: after.id,
+      version: after.version,
+      decision: "approve",
+    });
+    expect(await statusOf(o.id)).toBe("approved");
+  });
+
+  it("still refuses a status change by anyone else", async () => {
+    const o = await newOrder("SF-F2");
+    await submit(recordProcess, o.id);
+    const alice = await w.as("alice");
+    const res = await alice.resource("orders").update({
+      filterByTk: o.id,
+      values: { approval_status: "approved" },
+    });
+    expect(res.status).toBe(403);
   });
 });

@@ -37,6 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         db: [postgres, mysql]
+        underscored: [false]
         include:
           # NocoBase apps can be set up with snake_case columns (DB_UNDERSCORED).
           - db: postgres

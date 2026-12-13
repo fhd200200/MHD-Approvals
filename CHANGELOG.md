@@ -4,9 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.12] - 2026-12-13
+
 ### Fixed
 
 - Submitting or deciding a record whose collection has a formula field failed with `STATUS_FIELD_PROTECTED` when the process has an approval status field: NocoBase recomputes formula fields on every save, so the plugin's own status write looked like a change to another field. Formula fields no longer count; any other change in that write is still refused.
+- No database change: updating the plugin is enough.
 
 ## [1.0.0-beta.11] - 2026-12-05
 

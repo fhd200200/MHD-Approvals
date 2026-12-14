@@ -1,13 +1,29 @@
-import type { RequestDetail, RequestEvent, RequestStatus } from "../api";
+import type {
+  AmendmentRow,
+  RecordStatus,
+  RequestDetail,
+  RequestEvent,
+  RequestStatus,
+} from "../api";
 import { STATUS_TEXT } from "../submit/options";
 
-export type ReviewAction = "approve" | "reject" | "return" | "withdraw" | "cancel";
+export type ReviewAction =
+  "approve" | "reject" | "return" | "withdraw" | "cancel" | "amend" | "discardAmendment";
 
 /** Actions the reader may take now, from the server's `permissions` (never re-derived). */
 export function availableActions(detail: RequestDetail): ReviewAction[] {
   const p = detail.permissions;
   if (detail.status === "approved" || detail.status === "partially_approved") {
-    return p.canCancel ? ["cancel"] : [];
+    const actions: ReviewAction[] = [];
+    if (p.canAmend) actions.push("amend");
+    if (p.canDiscardAmendment) actions.push("discardAmendment");
+    if (p.canCancel) actions.push("cancel");
+    return actions;
+  }
+  // A returned amendment: its submitter may send it again, or discard it (the server checks).
+  if (detail.status === "returned") {
+    const open = amendmentOf(detail);
+    return open?.status === "open" && p.canResubmit ? ["discardAmendment"] : [];
   }
   if (detail.status !== "in_review") return [];
   const actions: ReviewAction[] = [];
@@ -42,9 +58,25 @@ export function stepTurns(step: RequestDetail["steps"][number]): Turn[] {
     }));
 }
 
-/** Reject, return and cancel need a comment (the server enforces it too). */
+/** Reject, return, cancel and amend need a comment (the server enforces it too). */
 export function commentRequired(action: ReviewAction): boolean {
-  return action === "reject" || action === "return" || action === "cancel";
+  return action === "reject" || action === "return" || action === "cancel" || action === "amend";
+}
+
+/** The amendment this request submits (an amendment's request), if any. */
+export function amendmentOf(detail: RequestDetail): AmendmentRow | undefined {
+  if (detail.amendmentId === null || detail.amendmentId === undefined) return undefined;
+  return detail.amendments?.find((a) => a.id === detail.amendmentId);
+}
+
+/** The open amendment of this approved request, if any. */
+export function openAmendmentOn(detail: RequestDetail): AmendmentRow | undefined {
+  return detail.amendments?.find((a) => a.status === "open" && a.baseRequestId === detail.id);
+}
+
+/** The amendment whose changes this request shows: the one it submits, or the one open on it. */
+export function shownAmendment(detail: RequestDetail): AmendmentRow | undefined {
+  return amendmentOf(detail) ?? openAmendmentOn(detail);
 }
 
 /**
@@ -69,12 +101,17 @@ export const STATUS_COLOR: Record<RequestStatus, string> = {
   cancelled: "magenta",
 };
 
+export const RECORD_STATUS_COLOR: Record<RecordStatus, string> = {
+  ...STATUS_COLOR,
+  in_amendment: "gold",
+};
+
 export interface TimelineEntry {
   key: string;
   color: "blue" | "green" | "red" | "orange" | "gray";
   /** English text (translation key); `{{step}}` and `{{count}}` are filled from params. */
   text: string;
-  params: { step?: string; count?: number };
+  params: { step?: string; count?: number; revision?: number };
   actor: string | null;
   comment: string | null;
   createdAt: string;
@@ -141,6 +178,34 @@ function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key
       return { ...base, color: "gray", text: "Withdrawn", params: {} };
     case "cancelled":
       return { ...base, color: "red", text: "Approval cancelled", params: {} };
+    case "amendment_started":
+      return {
+        ...base,
+        color: "orange",
+        text: "Amendment R{{revision}} requested",
+        params: { revision: revisionOf(data) },
+      };
+    case "amendment_applied":
+      return {
+        ...base,
+        color: "green",
+        text: "Amendment R{{revision}} approved",
+        params: { revision: revisionOf(data) },
+      };
+    case "amendment_restored": {
+      const how = (data.amendment as { how?: string } | undefined)?.how;
+      return {
+        ...base,
+        color: "gray",
+        text:
+          how === "rejected"
+            ? "Amendment R{{revision}} rejected: the record was set back to this version"
+            : how === "withdrawn"
+              ? "Amendment R{{revision}} withdrawn: the record was set back to this version"
+              : "Amendment R{{revision}} discarded: the record was set back to this version",
+        params: { revision: revisionOf(data) },
+      };
+    }
     case "completed": {
       const status = data.status as RequestStatus;
       return {
@@ -153,6 +218,11 @@ function entry(detail: RequestDetail, e: RequestEvent): Omit<TimelineEntry, "key
     default:
       return { ...base, color: "gray", text: String(e.type), params: {} };
   }
+}
+
+function revisionOf(data: Record<string, unknown>): number | undefined {
+  const revision = (data.amendment as { revision?: unknown } | undefined)?.revision;
+  return typeof revision === "number" ? revision : undefined;
 }
 
 /** The request's events as timeline entries, oldest first. */

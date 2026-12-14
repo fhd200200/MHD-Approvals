@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { RequestDetail } from "../../api";
-import { availableActions, commentRequired, decisionItemKeys, stepTurns, timeline } from "../logic";
+import type { AmendmentRow, RequestDetail } from "../../api";
+import {
+  availableActions,
+  commentRequired,
+  decisionItemKeys,
+  shownAmendment,
+  stepTurns,
+  timeline,
+} from "../logic";
 
 const detail = (over: Partial<RequestDetail> = {}): RequestDetail => ({
   id: 1,
@@ -203,6 +210,94 @@ describe("stepTurns", () => {
       { names: ["A"], state: "done" },
       { names: ["B", "C"], state: "now" },
       { names: ["D"], state: "later" },
+    ]);
+  });
+});
+
+describe("amendments", () => {
+  const amendment = (over: Partial<AmendmentRow> = {}): AmendmentRow => ({
+    id: 5,
+    revision: 1,
+    status: "open",
+    reason: "New prices",
+    actor: { id: "2", name: "Sara" },
+    baseRequestId: 1,
+    requestId: null,
+    closedHow: null,
+    closedAt: null,
+    createdAt: "2026-01-02T00:00:00Z",
+    ...over,
+  });
+
+  it("offers amend and discard on the approved request from the server's permissions", () => {
+    expect(availableActions(detail({ status: "approved", ...perms({ canAmend: true }) }))).toEqual([
+      "amend",
+    ]);
+    expect(
+      availableActions(
+        detail({ status: "approved", ...perms({ canDiscardAmendment: true, canCancel: false }) }),
+      ),
+    ).toEqual(["discardAmendment"]);
+  });
+
+  it("offers discard on a returned amendment to its submitter only", () => {
+    const returned = {
+      id: 9,
+      status: "returned" as const,
+      amendmentId: 5,
+      amendments: [amendment({ requestId: 9 })],
+    };
+    expect(availableActions(detail({ ...returned, ...perms({ canResubmit: true }) }))).toEqual([
+      "discardAmendment",
+    ]);
+    expect(availableActions(detail(returned))).toEqual([]);
+    // A plain returned request offers nothing here (submitting again is the record's action).
+    expect(
+      availableActions(detail({ status: "returned", ...perms({ canResubmit: true }) })),
+    ).toEqual([]);
+  });
+
+  it("needs a reason to amend", () => {
+    expect(commentRequired("amend")).toBe(true);
+    expect(commentRequired("discardAmendment")).toBe(false);
+  });
+
+  it("finds the amendment a request shows: the one it submits, or the one open on it", () => {
+    const open = amendment();
+    expect(shownAmendment(detail({ status: "approved", amendments: [open] }))).toBe(open);
+    const applied = amendment({ status: "applied", requestId: 9 });
+    expect(shownAmendment(detail({ id: 9, amendmentId: 5, amendments: [applied] }))).toBe(applied);
+    // A closed amendment of an approved request is not shown on it.
+    expect(shownAmendment(detail({ status: "approved", amendments: [applied] }))).toBeUndefined();
+  });
+
+  it("describes the amendment events in the timeline", () => {
+    const event = (
+      type: RequestDetail["events"][number]["type"],
+      data: Record<string, unknown>,
+    ) => ({
+      type,
+      actor: { id: "2", name: "Sara" },
+      stepIndex: null,
+      comment: null,
+      data,
+      createdAt: "2026-01-02T00:00:00Z",
+    });
+    const entries = timeline(
+      detail({
+        events: [
+          event("amendment_started", { amendment: { revision: 2 } }),
+          event("amendment_applied", { amendment: { revision: 2 } }),
+          event("amendment_restored", { amendment: { revision: 3, how: "rejected" } }),
+          event("amendment_restored", { amendment: { revision: 4, how: "discarded" } }),
+        ],
+      }),
+    );
+    expect(entries.map((e) => [e.text, e.params.revision, e.color])).toEqual([
+      ["Amendment R{{revision}} requested", 2, "orange"],
+      ["Amendment R{{revision}} approved", 2, "green"],
+      ["Amendment R{{revision}} rejected: the record was set back to this version", 3, "gray"],
+      ["Amendment R{{revision}} discarded: the record was set back to this version", 4, "gray"],
     ]);
   });
 });

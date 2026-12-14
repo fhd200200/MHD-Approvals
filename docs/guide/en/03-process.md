@@ -87,13 +87,14 @@ On the same page:
 - **Approval status field** (optional): below.
 - **Item status field** (optional, line items processes only): below.
 - **Block cancelling while records exist in** (optional): below.
+- **Allow amending approved records** (optional, whole record processes only): below.
 - **Enable the process.**
 
 ### Approval status field
 
 When you choose a field here, the plugin writes the record's **latest request status** to it every time it changes. You can then filter, sort, report and set permissions on the status in any table, like any other field.
 
-- **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn` and `cancelled`. A record without requests keeps the field empty.
+- **Values written:** `in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn` and `cancelled`, and `in_amendment` (Under amendment) when the process allows amending approved records. A record without requests keeps the field empty.
 - **The field:** a single line text or select field of the same collection, that accepts empty values (not required), not used as the title, for reviewers, in conditions or in the approval matrix.
 - **Add an approval status field:** this button creates a select field named `approval_status` with every status as a choice, and chooses it. It is created with your own permissions in the collection manager.
 - If a select field lacks some statuses (such as a field created before "Cancelled" existed), a warning lists them. The status is still saved, but shown as its raw value. The warning's **Add the missing choices** button adds them to the field with their labels, and keeps the choices it has.
@@ -133,6 +134,16 @@ An approved request can be cancelled ([Cancel an approved request](06-user-guide
 - Every record counts, even a receipt that is itself cancelled.
 - If the collection or the field is deleted after the setting, cancellations are refused until you change the setting.
 - If someone creates a receipt at the very moment someone else cancels, both may succeed. This is rare, and the cancellation workflow can detect it.
+
+### Amending approved records
+
+Lets the submitter open an approved record for changes and send it for approval again ([Amend an approved record](06-user-guide.md#amend-an-approved-record)).
+
+- **Lines saved with the record** (optional): a one-to-many field of the record, such as a purchase order's lines. Its rows are saved before the amendment, and set back with the record if the amendment is rejected, withdrawn or discarded.
+- **Revision number field** (optional): an integer field of the record. It becomes 1 when an amendment is approved, then 2, and so on. Nobody can change it by hand, like the approval status field.
+- **Approval status field:** if it is a select field, the editor asks you to add the missing "Under amendment" (`in_amendment`) choice with **Add the missing choices**.
+- **Permission:** the setting alone is not enough. The user's role needs the `pm.mhd-approvals.amend` permission ([permissions](07-notifications-workflow.md#permissions)).
+- **Database:** amendments need a new table. After updating the plugin, run `yarn nocobase upgrade`.
 
 ## Page 4: Review
 

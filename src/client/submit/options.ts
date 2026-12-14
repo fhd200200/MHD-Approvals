@@ -1,4 +1,4 @@
-import type { Eligibility, RequestStatus } from "../api";
+import type { Eligibility, RecordStatus, RequestStatus } from "../api";
 
 /** English text (also the translation key) for each status. */
 export const STATUS_TEXT: Record<RequestStatus, string> = {
@@ -9,6 +9,12 @@ export const STATUS_TEXT: Record<RequestStatus, string> = {
   returned: "Returned",
   withdrawn: "Withdrawn",
   cancelled: "Cancelled",
+};
+
+/** Status texts of a record: its latest request's status, or "Under amendment". */
+export const RECORD_STATUS_TEXT: Record<RecordStatus, string> = {
+  ...STATUS_TEXT,
+  in_amendment: "Under amendment",
 };
 
 /** English text (also the translation key) for why a process cannot be used. */

@@ -27,6 +27,8 @@ export const EVENT_LABELS: Record<string, string> = {
   withdrawn: "Withdrawn",
   completed: "Completed (approved or rejected)",
   cancelled: "Approval cancelled",
+  amendment_started: "Amendment requested",
+  amendment_restored: "Amendment ended, record set back",
 };
 
 interface WorkflowClient {
@@ -243,7 +245,7 @@ export function registerWorkflow(
   class ApprovalEventTrigger {
     title = t("Approval event");
     description = t(
-      "Runs after an approval is submitted, decided, returned, withdrawn, completed or cancelled.",
+      "Runs after an approval is submitted, decided, returned, withdrawn, completed or cancelled, or when an approved record is amended.",
     );
     sync = false;
     // An empty legacy fieldset makes the canvas use FieldsetLoader.

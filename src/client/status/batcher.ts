@@ -1,11 +1,11 @@
-import type { RequestStatus } from "../api";
+import type { RecordStatus } from "../api";
 
 /** How long a loaded status serves the cells of a table (they render together). */
 export const STATUS_CACHE_MS = 5000;
 
 export interface StatusEntry {
   requestId: number;
-  status: RequestStatus;
+  status: RecordStatus;
 }
 
 type Fetch = (

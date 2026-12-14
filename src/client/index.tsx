@@ -11,6 +11,7 @@ import {
   ItemStatusColumnModel,
   ApproveSelectedActionModel,
   RejectSelectedActionModel,
+  RequestAmendmentActionModel,
   SubmitForApprovalActionModel,
 } from "./models";
 import { REQUEST_ROUTE } from "./requests/paths";
@@ -32,6 +33,7 @@ export default class MhdApprovalsClient extends Plugin {
       ApproveSelectedActionModel,
       RejectSelectedActionModel,
       SubmitForApprovalActionModel,
+      RequestAmendmentActionModel,
     });
     // "Approval event" trigger and "Submit for approval" node, when Workflow is enabled.
     registerWorkflow(this.app as never, api);

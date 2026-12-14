@@ -2042,6 +2042,16 @@ export class ApprovalService {
     const sourceCollection = request.get("sourceCollection") as string;
     const recordFields = readableFields(actor, sourceCollection);
     const record = recordFields ? pick(sourceCollection, stored.record, recordFields) : {};
+    // Fields the plugin writes itself (status, revision) are not part of the document;
+    // older requests stored them, so they are left out here, as read. A deleted process
+    // leaves the snapshot as it was.
+    const process = await this.store.model("mhdApprovalProcesses").findOne({
+      where: { id: request.get("processId") },
+      attributes: ["statusField", "amendment"],
+    });
+    if (process) {
+      for (const name of ownFields(processRow(process))) Reflect.deleteProperty(record, name);
+    }
 
     let items: Array<{ key: string; values: Data }> = [];
     const itemsCollection = request.get("itemsCollection") as string | null;

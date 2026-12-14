@@ -1,6 +1,7 @@
 import type { Collection, Database, Transaction } from "@nocobase/database";
 import { Op, Transaction as SequelizeTransaction } from "@nocobase/database";
 import type { ItemStatus, RequestStatus } from "./engine";
+import { sameStored } from "./amendments";
 import { bindingOf, isSourceCollection, primaryKey, type Binding } from "./metadata";
 
 /**
@@ -179,6 +180,43 @@ export class StatusWriter {
     await this.db.getRepository(collectionName).update({
       filterByTk: sourceKey,
       values: { [field]: revision },
+      transaction,
+      silent: true,
+      [STATUS_WRITE]: field,
+    } as never);
+  }
+
+  /**
+   * Writes the value a request's result sets on its record (a process's `resultFields`),
+   * like `write`: through the repository, so the record's workflows run, marked as the
+   * plugin's own write of that field. Skipped when the value is there already, or (with a
+   * warning) when the field no longer exists.
+   */
+  async writeField(
+    collectionName: string,
+    sourceKey: string,
+    field: string,
+    value: string | number | boolean,
+    transaction: Transaction,
+  ): Promise<void> {
+    const collection = this.db.getCollection(collectionName);
+    if (!isSourceCollection(collection) || !collection.getField(field)) {
+      this.logger?.warn("approval result not written: the field no longer exists", {
+        collectionName,
+        field,
+      });
+      return;
+    }
+    const current = await collection.model.findOne({
+      where: { [primaryKey(collection)]: sourceKey },
+      attributes: [primaryKey(collection), field],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!current || sameStored(current.get(field), value)) return;
+    await this.db.getRepository(collectionName).update({
+      filterByTk: sourceKey,
+      values: { [field]: value },
       transaction,
       silent: true,
       [STATUS_WRITE]: field,

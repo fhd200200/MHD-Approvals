@@ -158,6 +158,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
   validateItemStatusField(db, source, input);
   if (input.cancelGuard) cancelGuardBinding(db, input.collectionName, input.cancelGuard);
   validateAmendment(db, source, input);
+  validateLocking(db, source, input);
   for (const step of input.steps) {
     if (step.reviewerField) {
       const { last } = resolvePath(db, input.collectionName, step.reviewerField);
@@ -256,7 +257,7 @@ export function amendmentLines(
   if (field?.type !== "hasMany" || !isSourceCollection(lines) || lines.name === sourceName) {
     throw new ApprovalError(
       "INVALID_PROCESS",
-      `Amendment lines "${linesField}" must be a one-to-many field of "${sourceName}".`,
+      `Lines "${linesField}" must be a one-to-many field of "${sourceName}".`,
     );
   }
   return {
@@ -277,7 +278,9 @@ function validateAmendment(db: Database, source: Collection, input: ProcessInput
     throw new ApprovalError("INVALID_PROCESS", `Amendments: ${why}`);
   };
   if (input.mode !== "record") fail("only whole-record approvals can be amended.");
-  if (amendment.linesField) amendmentLines(db, source.name, amendment.linesField);
+  for (const fixed of amendment.fixedFields ?? []) {
+    writableColumn(source, fixed, ownedFields(input), "Amendments: fixed field");
+  }
   const name = amendment.revisionField;
   if (!name) return;
   const field = source.getField(name);
@@ -296,6 +299,114 @@ function validateAmendment(db: Database, source: Collection, input: ProcessInput
   }
   for (const match of input.matrix?.matches ?? []) used.add(match.recordField);
   if (used.has(name)) fail("the revision field is used by the process.");
+}
+
+/** Fields the plugin writes itself on the record and its items: no one else may set them. */
+function ownedFields(input: ProcessInput): Set<string> {
+  return new Set(
+    [input.statusField, input.itemStatusField, input.amendment?.revisionField].filter(
+      (f): f is string => !!f,
+    ),
+  );
+}
+
+/**
+ * The column a setting names on a collection: a plain field's own, or a many-to-one field's
+ * foreign key. Not a key, a sensitive field, a to-many field or a field the plugin writes.
+ */
+export function writableColumn(
+  collection: Collection,
+  name: string,
+  owned: ReadonlySet<string>,
+  what: string,
+): string {
+  const fail = (why: string): never => {
+    throw new ApprovalError("INVALID_PROCESS", `${what} "${name}" ${why}`);
+  };
+  const field = collection.getField(name);
+  if (!field) return fail(`is not a field of "${collection.name}".`);
+  if (isSensitive(field)) fail("cannot be a sensitive field.");
+  if (name === primaryKey(collection) || field.options.primaryKey) fail("cannot be the key.");
+  if (owned.has(name)) fail("is written by the approval process itself.");
+  if (field.type === "belongsTo") {
+    const fk = field.options.foreignKey as string | undefined;
+    if (!fk) fail("has no foreign key.");
+    if (owned.has(fk as string)) fail("is written by the approval process itself.");
+    return fk as string;
+  }
+  if (isAssociation(field)) fail("must be a plain or many-to-one field.");
+  if (field.type === "formula") fail("is computed: it can always change.");
+  return name;
+}
+
+/** The lines (mode "record") or items (mode "items") that are locked with the record. */
+export function lockedLines(
+  db: Database,
+  input: Pick<ProcessInput, "collectionName" | "mode" | "itemsField" | "linesField">,
+): { collection: Collection; foreignKey: string; sourceKey: string } | null {
+  if (input.mode === "items") {
+    const items = bindingOf(db, input).items;
+    if (!items) return null;
+    return {
+      collection: db.getCollection(items.collectionName),
+      foreignKey: items.foreignKey,
+      sourceKey: items.sourceKey,
+    };
+  }
+  return input.linesField ? amendmentLines(db, input.collectionName, input.linesField) : null;
+}
+
+/**
+ * The lines field, the fields still writable while locked, and the fields the result of a
+ * request sets: all must fit the database.
+ */
+function validateLocking(db: Database, source: Collection, input: ProcessInput): void {
+  const linesField = input.linesField ?? input.amendment?.linesField;
+  if (linesField) amendmentLines(db, source.name, linesField);
+  const owned = ownedFields(input);
+  const exceptions = input.lockExceptions;
+  for (const item of exceptions?.record ?? []) {
+    const column = writableColumn(source, item.field, owned, "Writable field");
+    if (item.values && column !== item.field) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        `Writable field "${item.field}": allowed values are for plain fields only.`,
+      );
+    }
+  }
+  if (exceptions?.lines.length) {
+    const lines = lockedLines(db, { ...input, linesField });
+    if (!lines) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        "Writable line fields need the lines field (or the line items field).",
+      );
+    }
+    for (const item of exceptions.lines) {
+      const column = writableColumn(lines.collection, item.field, owned, "Writable line field");
+      if (column === lines.foreignKey) {
+        throw new ApprovalError(
+          "INVALID_PROCESS",
+          `Writable line field "${item.field}" links the line to the record: lines cannot move.`,
+        );
+      }
+      if (item.values && column !== item.field) {
+        throw new ApprovalError(
+          "INVALID_PROCESS",
+          `Writable line field "${item.field}": allowed values are for plain fields only.`,
+        );
+      }
+    }
+  }
+  for (const result of input.resultFields ?? []) {
+    const column = writableColumn(source, result.field, owned, "Result field");
+    if (column !== result.field) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        `Result field "${result.field}" must be a plain field.`,
+      );
+    }
+  }
 }
 
 /**

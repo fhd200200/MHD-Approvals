@@ -39,12 +39,14 @@ import {
   isAssociation,
   isSensitive,
   isSourceCollection,
+  lockedLines,
   primaryKey,
   snapshotFields,
   snapshotOf,
   titleFieldOf,
   titledAssociations,
   validateProcess,
+  writableColumn,
 } from "./metadata";
 import type { ApprovalEvent, Effects } from "./effects";
 import {
@@ -58,10 +60,10 @@ import {
 import { formatNumber, numberPeriod } from "../shared/numbering";
 import type { SnapshotField } from "../shared/fields";
 import { fromEngine } from "./effects";
-import { amendmentMarker, parentMarker } from "./guards";
+import { amendmentMarker, parentMarker, type LockRules, type WritableColumns } from "./guards";
 import { ApprovalStore, type TaskChanges } from "./store";
 import type { RecordFieldStatus } from "./status-field";
-import type { ProcessInput, ProcessMatrix } from "./validation";
+import type { LockExceptions, ProcessInput, ProcessMatrix, ResultField } from "./validation";
 
 type Data = Record<string, unknown>;
 type ModelStatic = ReturnType<Database["getModel"]>;
@@ -85,6 +87,9 @@ interface ProcessRow {
   itemStatusField?: string | null;
   cancelGuard?: { collectionName: string; field: string } | null;
   amendment?: AmendmentSetting | null;
+  linesField?: string | null;
+  lockExceptions?: LockExceptions | null;
+  resultFields?: ResultField[] | null;
   enabled: boolean;
   revision: number;
 }
@@ -108,6 +113,15 @@ function processData(row: Model): Data {
   data.steps = steps.map(({ matrixRoles, ...step }) =>
     matrixRoles?.length ? { ...step, fromMatrix: true } : step,
   );
+  // Before 1.0.0-beta.15 the lines field was an amendment setting. It is the process's own
+  // now, and stays mirrored in the amendment setting for readers of the earlier shape.
+  const amendment = data.amendment as AmendmentSetting | null | undefined;
+  data.linesField = (data.linesField as string | null | undefined) ?? amendment?.linesField ?? null;
+  if (amendment) {
+    const rest: AmendmentSetting = { ...amendment };
+    delete rest.linesField;
+    data.amendment = data.linesField ? { ...rest, linesField: data.linesField } : rest;
+  }
   return data;
 }
 const processRow = (row: Model) => processData(row) as unknown as ProcessRow;
@@ -186,7 +200,14 @@ export class ApprovalService {
         statusField: values.statusField ?? null,
         itemStatusField: values.itemStatusField ?? null,
         cancelGuard: values.cancelGuard ?? null,
-        amendment: values.amendment ?? null,
+        amendment: values.amendment ? withoutLines(values.amendment) : null,
+        linesField: values.linesField ?? values.amendment?.linesField ?? null,
+        lockExceptions:
+          values.lockExceptions &&
+          (values.lockExceptions.record.length > 0 || values.lockExceptions.lines.length > 0)
+            ? values.lockExceptions
+            : null,
+        resultFields: values.resultFields?.length ? values.resultFields : null,
       };
       if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
       const existing = await Processes.findOne({
@@ -329,10 +350,223 @@ export class ApprovalService {
     for (const p of rows.map((row) => processRow(row))) {
       names.add(p.collectionName);
       if (!this.db.getCollection(p.collectionName)) continue;
-      const binding = bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined });
-      if (binding.items) names.add(binding.items.collectionName);
+      const lines = linesOf(this.db, p);
+      if (lines) names.add(lines.collection.name);
     }
     return names;
+  }
+
+  /** What each process lets through its locks (see `LockGuards`), by process id. */
+  async lockRules(transaction?: Transaction): Promise<Map<number, LockRules>> {
+    const rows = await this.store
+      .model("mhdApprovalProcesses")
+      .findAll(transaction ? { transaction } : {});
+    const map = new Map<number, LockRules>();
+    for (const p of rows.map((row) => processRow(row))) {
+      const source = this.db.getCollection(p.collectionName);
+      if (!isSourceCollection(source)) continue;
+      const lines = linesOf(this.db, p);
+      const owned = new Set(
+        [p.statusField, p.itemStatusField, p.amendment?.revisionField].filter(
+          (f): f is string => !!f,
+        ),
+      );
+      // A setting that no longer fits the database lets nothing through.
+      const columnOf = (collection: typeof source, field: string) => {
+        try {
+          return writableColumn(collection, field, owned, "Field");
+        } catch {
+          return null;
+        }
+      };
+      const writable = (
+        collection: typeof source | undefined,
+        list: Array<{ field: string; values?: Array<string | number> }> | undefined,
+      ): WritableColumns => {
+        const columns: WritableColumns = new Map();
+        if (!collection) return columns;
+        for (const item of list ?? []) {
+          const column = columnOf(collection, item.field);
+          if (column) columns.set(column, item.values ? new Set(item.values.map(String)) : null);
+        }
+        return columns;
+      };
+      map.set(Number(p.id), {
+        collectionName: source.name,
+        linesCollection: lines?.collection.name ?? null,
+        record: writable(source, p.lockExceptions?.record),
+        lines: writable(lines?.collection, p.lockExceptions?.lines),
+        fixed: new Set(
+          (p.amendment?.fixedFields ?? [])
+            .map((field) => columnOf(source, field))
+            .filter((c): c is string => !!c),
+        ),
+      });
+    }
+    return map;
+  }
+
+  /**
+   * The locks of a record: the record itself and, with lines (mode "record"), each of its
+   * lines and a marker that blocks adding lines to it. Read under the record's row lock.
+   */
+  private async recordLocks(
+    process: ProcessRow,
+    collectionName: string,
+    sourceKey: string,
+    transaction: Transaction,
+  ): Promise<Array<{ collectionName: string; recordKey: string }>> {
+    const locks = [{ collectionName, recordKey: sourceKey }];
+    const lines = process.mode === "record" ? linesOf(this.db, process) : null;
+    if (!lines) return locks;
+    const source = this.db.getCollection(collectionName);
+    const record = await source.model.findOne({
+      where: { [primaryKey(source)]: sourceKey },
+      attributes: [...new Set([primaryKey(source), lines.sourceKey])],
+      transaction,
+    });
+    const parentValue = record?.get(lines.sourceKey);
+    if (parentValue === undefined || parentValue === null) return locks;
+    const linePk = primaryKey(lines.collection);
+    const rows = await lines.collection.model.findAll({
+      where: { [lines.foreignKey]: parentValue },
+      attributes: [linePk],
+      order: [[linePk, "ASC"]],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    return [
+      ...locks,
+      ...rows.map((row: Model) => ({
+        collectionName: lines.collection.name,
+        recordKey: String(row.get(linePk)),
+      })),
+      {
+        collectionName: lines.collection.name,
+        recordKey: parentMarker(lines.foreignKey, parentValue),
+      },
+    ];
+  }
+
+  /** Writes the fields a process sets when a request ends this way (see `resultFields`). */
+  private async writeResults(
+    request: Model,
+    status: "approved" | "cancelled",
+    transaction: Transaction,
+  ): Promise<void> {
+    const row = await this.store.model("mhdApprovalProcesses").findOne({
+      where: { id: request.get("processId") },
+      transaction,
+    });
+    const results = row ? (processRow(row).resultFields ?? []) : [];
+    for (const result of results.filter((r) => r.when === status)) {
+      await this.store.status.writeField(
+        request.get("sourceCollection") as string,
+        request.get("sourceKey") as string,
+        result.field,
+        result.value,
+        transaction,
+      );
+    }
+  }
+
+  /**
+   * Locks the records a process approved before its records were kept locked (or before it
+   * locked their lines): each record whose latest request of the process is approved,
+   * partially approved or cancelled, without an open amendment. Locks the request holds
+   * already are kept and the missing ones added; a record with a lock of another request
+   * is left as it is.
+   */
+  async lockApproved(actor: Actor, id: number) {
+    requireCapability(actor, "configure");
+    const process = processRow(await this.findProcess(id));
+    if (!process.lockAfterApproval) {
+      throw new ApprovalError(
+        "INVALID_PROCESS",
+        'Turn on "Keep the record locked after approval" first.',
+      );
+    }
+    const requests = await this.store.model("mhdApprovalRequests").findAll({
+      where: { processId: id },
+      attributes: ["id", "sourceCollection", "sourceKey", "status", "mode", "itemsCollection"],
+      order: [["id", "ASC"]],
+    });
+    const latest = new Map<string, Model>();
+    for (const r of requests) latest.set(`${r.get("sourceCollection")}:${r.get("sourceKey")}`, r);
+    const kept = ["approved", "partially_approved", "cancelled"];
+    let locked = 0;
+    let skipped = 0;
+    for (const request of latest.values()) {
+      if (!kept.includes(request.get("status") as string)) continue;
+      const done = await this.transaction(async (transaction) => {
+        const sourceCollection = request.get("sourceCollection") as string;
+        const sourceKey = request.get("sourceKey") as string;
+        const source = this.db.getCollection(sourceCollection);
+        if (!isSourceCollection(source)) return false;
+        await this.lockRecord(sourceCollection, sourceKey, transaction);
+        const exists = await source.model.count({
+          where: { [primaryKey(source)]: sourceKey },
+          transaction,
+        });
+        if (!exists || (await this.openAmendment(sourceCollection, sourceKey, transaction))) {
+          return false;
+        }
+        const requestId = request.get("id") as number;
+        const Locks = this.store.model("mhdApprovalLocks");
+        let locks = await this.recordLocks(process, sourceCollection, sourceKey, transaction);
+        if (request.get("mode") === "items") {
+          const items = await this.store.model("mhdApprovalItems").findAll({
+            where: { requestId },
+            attributes: ["itemKey"],
+            transaction,
+          });
+          const binding = linesOf(this.db, process);
+          const record = await source.model.findOne({
+            where: { [primaryKey(source)]: sourceKey },
+            transaction,
+          });
+          const itemsCollection = request.get("itemsCollection") as string;
+          locks = [
+            ...locks,
+            ...items.map((i) => ({
+              collectionName: itemsCollection,
+              recordKey: i.get("itemKey") as string,
+            })),
+            ...(binding && record
+              ? [
+                  {
+                    collectionName: itemsCollection,
+                    recordKey: parentMarker(binding.foreignKey, record.get(binding.sourceKey)),
+                  },
+                ]
+              : []),
+          ];
+        }
+        const held = await Locks.findAll({
+          where: {
+            [Op.or]: locks.map((l) => ({
+              collectionName: l.collectionName,
+              recordKey: l.recordKey,
+            })),
+          },
+          attributes: ["collectionName", "recordKey", "requestId"],
+          transaction,
+        });
+        // Held by another request: the record is left as it is.
+        if (held.some((h) => String(h.get("requestId")) !== String(requestId))) return false;
+        const mine = new Set(
+          held.map((h) => `${h.get("collectionName")}\u0000${h.get("recordKey")}`),
+        );
+        const missing = locks.filter((l) => !mine.has(`${l.collectionName}\u0000${l.recordKey}`));
+        if (missing.length === 0) return false;
+        await this.onLocking([...new Set(missing.map((l) => l.collectionName))]);
+        await this.store.createLocks(requestId, missing, transaction);
+        return true;
+      });
+      if (done) locked++;
+      else skipped++;
+    }
+    return { locked, skipped };
   }
 
   /** The status fields of each collection, records' and items' (only the plugin may write them). */
@@ -617,11 +851,17 @@ export class ApprovalService {
         itemKeys.map((itemKey) => ({ requestId, itemKey, status: "pending" })),
         { transaction },
       );
-      await this.onLocking([collection.name, ...(itemsCollection ? [itemsCollection] : [])]);
+      const recordLocks = await this.recordLocks(process, collection.name, sourceKey, transaction);
+      await this.onLocking([
+        ...new Set([
+          ...recordLocks.map((l) => l.collectionName),
+          ...(itemsCollection ? [itemsCollection] : []),
+        ]),
+      ]);
       await this.store.createLocks(
         requestId,
         [
-          { collectionName: collection.name, recordKey: sourceKey },
+          ...recordLocks,
           ...(itemsCollection
             ? itemKeys.map((recordKey) => ({
                 collectionName: itemsCollection as string,
@@ -860,6 +1100,7 @@ export class ApprovalService {
         input.reason,
         transaction,
       );
+      await this.writeResults(request, "cancelled", transaction);
       await this.effects?.emit(
         {
           request,
@@ -906,6 +1147,9 @@ export class ApprovalService {
         comment,
         transaction,
       );
+      if (status === "approved" && state.status !== "approved") {
+        await this.writeResults(request, "approved", transaction);
+      }
       await this.emit(request, events, actorId, comment, changes, transaction);
       return;
     }
@@ -943,6 +1187,7 @@ export class ApprovalService {
     const info = amendmentSummary(amendment);
     if (status === "approved") {
       await this.applyAmendment(amendment, actorId, transaction);
+      await this.writeResults(request, "approved", transaction);
       events = events.map((e) =>
         e.type === "completed" ? { ...e, data: { ...e.data, amendment: info } } : e,
       );
@@ -1045,7 +1290,7 @@ export class ApprovalService {
         {
           collectionName: sourceCollection,
           sourceKey,
-          setting: process.amendment,
+          setting: { linesField: process.linesField ?? undefined },
           own: ownFields(process),
         },
         transaction,
@@ -1075,11 +1320,21 @@ export class ApprovalService {
       await this.store
         .model("mhdApprovalLocks")
         .destroy({ where: { requestId: request.get("id") }, transaction });
-      await this.store.createLocks(
-        request.get("id") as number,
-        [{ collectionName: sourceCollection, recordKey: amendmentMarker(sourceKey) }],
-        transaction,
-      );
+      // Approved lines can be changed but not removed, unless the process allows it.
+      const lines = linesOf(this.db, process);
+      const keepLines =
+        process.mode === "record" && lines && process.amendment?.keepApprovedLines !== false;
+      const markers = [
+        { collectionName: sourceCollection, recordKey: amendmentMarker(sourceKey) },
+        ...(keepLines
+          ? (before.lines?.rows ?? []).map((line) => ({
+              collectionName: lines.collection.name,
+              recordKey: amendmentMarker(line.key),
+            }))
+          : []),
+      ];
+      await this.onLocking([...new Set(markers.map((m) => m.collectionName))]);
+      await this.store.createLocks(request.get("id") as number, markers, transaction);
       await this.store.status.write(
         sourceCollection,
         sourceKey,
@@ -1189,7 +1444,7 @@ export class ApprovalService {
       "approved",
       transaction,
     );
-    await this.dropAmendmentMarker(sourceCollection, sourceKey, transaction);
+    await this.dropAmendmentMarkers(amendment.get("baseRequestId") as number, transaction);
     await amendment.update(
       { status: "applied", after, closedBy: actorId, closedHow: "approved", closedAt: new Date() },
       { transaction },
@@ -1241,17 +1496,15 @@ export class ApprovalService {
       "approved",
       transaction,
     );
-    await this.dropAmendmentMarker(sourceCollection, sourceKey, transaction);
+    await this.dropAmendmentMarkers(amendment.get("baseRequestId") as number, transaction);
     const base = await this.store.model("mhdApprovalRequests").findOne({
       where: { id: amendment.get("baseRequestId") },
       transaction,
     });
     if (base?.get("lockAfterApproval") === true) {
-      await this.store.createLocks(
-        base.get("id") as number,
-        [{ collectionName: sourceCollection, recordKey: sourceKey }],
-        transaction,
-      );
+      const locks = await this.recordLocks(process, sourceCollection, sourceKey, transaction);
+      await this.onLocking([...new Set(locks.map((l) => l.collectionName))]);
+      await this.store.createLocks(base.get("id") as number, locks, transaction);
     }
     await amendment.update(
       { status: "restored", after, closedBy: actorId, closedHow: how, closedAt: new Date() },
@@ -1280,13 +1533,13 @@ export class ApprovalService {
     }
   }
 
-  private async dropAmendmentMarker(
-    collectionName: string,
-    sourceKey: string,
+  /** Removes an amendment's markers: on the record and on its approved lines. */
+  private async dropAmendmentMarkers(
+    baseRequestId: number,
     transaction: Transaction,
   ): Promise<void> {
     await this.store.model("mhdApprovalLocks").destroy({
-      where: { collectionName, recordKey: amendmentMarker(sourceKey) },
+      where: { requestId: baseRequestId, recordKey: { [Op.startsWith]: amendmentMarker("") } },
       transaction,
     });
   }
@@ -2540,10 +2793,31 @@ function isInitiatorRow(
 }
 
 /** The fields the plugin writes itself on the record: never stored or set back by an amendment. */
+/** The lines a process locks with its records (see `lockedLines`); none when they no longer fit. */
+function linesOf(db: Database, process: ProcessRow) {
+  try {
+    return lockedLines(db, {
+      collectionName: process.collectionName,
+      mode: process.mode,
+      itemsField: process.itemsField ?? undefined,
+      linesField: process.linesField ?? undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function ownFields(process: ProcessRow): Set<string> {
   return new Set(
     [process.statusField, process.amendment?.revisionField].filter((f): f is string => !!f),
   );
+}
+
+/** An amendment setting as stored: its lines field is the process's (`linesField`). */
+function withoutLines(amendment: AmendmentSetting): AmendmentSetting {
+  const rest = { ...amendment };
+  delete rest.linesField;
+  return rest;
 }
 
 /** An amendment as the submission policy sees it. */

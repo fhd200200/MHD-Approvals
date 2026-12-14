@@ -162,7 +162,7 @@ beforeAll(async () => {
       numberFormat: "PO-{seq:3}",
       statusField: "approval_status",
       lockAfterApproval: true,
-      amendment: { linesField: "lines", revisionField: "rev" },
+      amendment: { linesField: "lines", revisionField: "rev", keepApprovedLines: false },
     },
   });
   expect(locked.status, JSON.stringify(locked.error)).toBe(200);

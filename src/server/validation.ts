@@ -65,6 +65,36 @@ const matrix = z
   });
 export type ProcessMatrix = z.infer<typeof matrix>;
 
+const fieldValue = z.union([z.string().trim().min(1).max(200), z.number()]);
+
+/** A field that may still be written while the record (or its lines) is locked. */
+const writableField = z
+  .object({
+    field: name,
+    /** Only these values may be written; without them, any value. */
+    values: z.array(fieldValue).min(1).max(50).optional(),
+  })
+  .strict();
+
+/** Writes allowed on a locked record and on its lines (or items). */
+const lockExceptions = z
+  .object({
+    record: z.array(writableField).max(30).default([]),
+    lines: z.array(writableField).max(30).default([]),
+  })
+  .strict();
+export type LockExceptions = z.infer<typeof lockExceptions>;
+
+/** A field of the record that the plugin sets when a request ends this way. */
+const resultField = z
+  .object({
+    when: z.enum(["approved", "cancelled"]),
+    field: name,
+    value: z.union([z.string().max(200), z.number(), z.boolean()]),
+  })
+  .strict();
+export type ResultField = z.infer<typeof resultField>;
+
 export const processInput = z
   .object({
     title,
@@ -81,6 +111,15 @@ export const processInput = z
       .default({ userIds: [], roleNames: [] }),
     steps: z.array(step).min(1).max(LIMITS.maxSteps),
     lockAfterApproval: z.boolean().default(true),
+    /**
+     * Mode "record": the lines saved with the record (a one-to-many field). They are locked
+     * with the record, and an amendment stores and restores them.
+     */
+    linesField: name.optional(),
+    /** Fields that may still be written while the record or its lines are locked. */
+    lockExceptions: lockExceptions.optional(),
+    /** Fields of the record the plugin sets when a request is approved or cancelled. */
+    resultFields: z.array(resultField).max(4).optional(),
     notificationChannel: z.string().max(100).optional(),
     customPage: z.boolean().default(false),
     matrix: matrix.optional(),
@@ -100,11 +139,18 @@ export const processInput = z
     /** Refuse cancelling an approved request while records of this collection point to it. */
     cancelGuard: z.object({ collectionName: name, field: name }).strict().optional(),
     /**
-     * Approved records may be amended (mode "record"): the lines kept and restored with the
-     * record (a one-to-many field), and a whole-number field that counts approved amendments.
+     * Approved records may be amended (mode "record"): a whole-number field that counts
+     * approved amendments, fields of the record that an amendment may not change, and
+     * whether lines of the approved version may be removed (they may not, unless false).
+     * `linesField` here is the setting's earlier place: read as the process's `linesField`.
      */
     amendment: z
-      .object({ linesField: name.optional(), revisionField: name.optional() })
+      .object({
+        linesField: name.optional(),
+        revisionField: name.optional(),
+        fixedFields: z.array(name).max(30).optional(),
+        keepApprovedLines: z.boolean().optional(),
+      })
       .strict()
       .optional(),
     enabled: z.boolean().default(true),
@@ -113,6 +159,39 @@ export const processInput = z
   .superRefine((value, ctx) => {
     if (value.mode === "items" && !value.itemsField) {
       ctx.addIssue({ code: "custom", path: ["itemsField"], message: "Choose the items field." });
+    }
+    if (value.mode !== "record" && value.linesField) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["linesField"],
+        message: "Lines are for whole-record approvals; line items processes lock their items.",
+      });
+    }
+    const earlier = value.amendment?.linesField;
+    if (earlier && value.linesField && earlier !== value.linesField) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["amendment", "linesField"],
+        message: "The amendment's lines field differs from the process's lines field.",
+      });
+    }
+    const results = (value.resultFields ?? []).map((r) => `${r.when}:${r.field}`);
+    if (new Set(results).size !== results.length) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["resultFields"],
+        message: "Set each field once per result.",
+      });
+    }
+    for (const [side, list] of Object.entries(value.lockExceptions ?? {})) {
+      const fields = list.map((f) => f.field);
+      if (new Set(fields).size !== fields.length) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["lockExceptions", side],
+          message: "List each field once.",
+        });
+      }
     }
     const ids = value.steps.map((s) => s.id);
     if (new Set(ids).size !== ids.length) {

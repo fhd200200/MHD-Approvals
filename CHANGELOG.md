@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.15] - 2026-12-14
+
 ### Added
 
 - Lines locked with the record: a whole-record process with the new `linesField` locks the record's lines with it, in review and (with "Keep the record locked after approval") after approval. Lines cannot be changed, deleted or added. The amendment setting's lines field moves here; processes saved before keep working.

@@ -83,12 +83,28 @@ Also:
 On the same page:
 
 - **Keep the record locked after approval.**
+- **What the lock covers:** the lines locked with the record, the fields that stay editable, and **Lock records approved before**: below.
+- **Fields set by the result** (optional): below.
 - **Design the request page:** instead of the built-in page, you design the request page with the UI editor ([details](05-pages.md#request-page)).
 - **Approval status field** (optional): below.
 - **Item status field** (optional, line items processes only): below.
 - **Block cancelling while records exist in** (optional): below.
 - **Allow amending approved records** (optional, whole record processes only): below.
 - **Enable the process.**
+
+### What the lock covers
+
+While a request is in review, and after approval with **Keep the record locked after approval**, nobody can change or delete the record. These settings say what else the lock covers, and what it lets through.
+
+- **Lines locked with the record** (optional, whole record processes only): a one-to-many field of the record, such as a purchase order's lines. Its lines are locked with the record: none can be changed or deleted, and no line can be added to the record. The same lines are saved and set back with the record in an amendment.
+- **Fields of the record that stay editable while locked**: for example notes, a delivery date, or a status. Leave **Any value** to allow any value, or choose the only values it may take, such as Closed and Cancelled for a status.
+- **Fields of the lines (or items) that stay editable while locked**: for example the quantity received of a purchase order's lines.
+- Creating and deleting stay refused, even with editable fields. A save that changes nothing, and values NocoBase computes (formulas, dates of change), never count as a change.
+- **Lock records approved before:** the button appears once the process is saved with **Keep the record locked after approval**. It locks the records whose latest request of the process is approved or cancelled, with their lines, as an approval would lock them now. Records under amendment, and records locked by another request, are left as they are. Use it after turning the lock on, or after adding the lines.
+
+### Fields set by the result
+
+Sets a field of the record when its request is **approved** (also an approved amendment) or when the approval is **cancelled**, for example the order's status becomes Approved, then Cancelled. It replaces a workflow that does the same. The value is written with the decision, like the approval status field: it passes the lock, does not change "Last updated at", and workflows on "after record updated" **do run**. Up to four fields.
 
 ### Approval status field
 
@@ -139,7 +155,9 @@ An approved request can be cancelled ([Cancel an approved request](06-user-guide
 
 Lets the submitter open an approved record for changes and send it for approval again ([Amend an approved record](06-user-guide.md#amend-an-approved-record)).
 
-- **Lines saved with the record** (optional): a one-to-many field of the record, such as a purchase order's lines. Its rows are saved before the amendment, and set back with the record if the amendment is rejected, withdrawn or discarded.
+- **Lines:** the **Lines locked with the record** (above) are saved before the amendment, and set back with the record if the amendment is rejected, withdrawn or discarded.
+- **Fields that cannot change in an amendment** (optional): for example the supplier, the project or the currency. An amendment changes quantities and prices, not who the order is for.
+- **Approved lines cannot be deleted in an amendment** (on by default, with lines): the lines of the approved version can be changed but not deleted, so what was received against them stays linked. Lines added in the amendment can be deleted. Turn it off to allow deleting them.
 - **Revision number field** (optional): an integer field of the record. It becomes 1 when an amendment is approved, then 2, and so on. Nobody can change it by hand, like the approval status field.
 - **Approval status field:** if it is a select field, the editor asks you to add the missing "Under amendment" (`in_amendment`) choice with **Add the missing choices**.
 - **Permission:** the setting alone is not enough. The user's role needs the `pm.mhd-approvals.amend` permission ([permissions](07-notifications-workflow.md#permissions)).

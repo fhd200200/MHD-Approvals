@@ -39,7 +39,9 @@ import {
   isComparable,
   itemStatusChoices,
   missingStatusChoices,
+  resultChoices,
   statusFieldDefinition,
+  writableChoices,
   ITEM_STATUS_FIELD_NAME,
   ITEM_STATUS_VALUES,
   STATUS_FIELD_NAME,
@@ -47,6 +49,7 @@ import {
   toFormValues,
   toProcessInput,
   usesMatrixInitiators,
+  type FormResult,
   type FormStep,
   type FormValues,
   type Operator,
@@ -138,6 +141,16 @@ export function ProcessEditor({
   const useMatrix = !!Form.useWatch("useMatrix", form);
   const amendment = !!Form.useWatch("amendment", form);
   const statusField = Form.useWatch("statusField", form) as string | undefined;
+  const linesField = Form.useWatch("linesField", form) as string | undefined;
+  const linesCollection =
+    mode === "items"
+      ? itemsCollection
+      : metadata.collections.find(
+          (c) =>
+            c.name === fields.find((f) => f.name === linesField && f.type === "hasMany")?.target,
+        );
+  const lockAfterApproval = !!Form.useWatch("lockAfterApproval", form);
+  const owned = [statusField, Form.useWatch("revisionField", form) as string | undefined];
   const matrixCollection = Form.useWatch(["matrix", "collectionName"], form) as string | undefined;
   const matrixFields = metadata.collections.find((c) => c.name === matrixCollection)?.fields ?? [];
   const required = [{ required: true, message: t("Required.") }];
@@ -168,7 +181,10 @@ export function ProcessEditor({
     }
     setSaving(true);
     try {
-      await api.saveProcess(process?.id, toProcessInput(values, fields));
+      await api.saveProcess(
+        process?.id,
+        toProcessInput(values, fields, linesCollection?.fields ?? []),
+      );
       onSaved();
     } catch (e) {
       setError(e as ApiError);
@@ -238,17 +254,25 @@ export function ProcessEditor({
           </Descriptions.Item>
         )}
         {v.mode === "record" && (
+          <Descriptions.Item label={t("Lines locked with the record")}>
+            {v.linesField
+              ? (fields.find((f) => f.name === v.linesField)?.title ?? v.linesField)
+              : t("None")}
+          </Descriptions.Item>
+        )}
+        <Descriptions.Item label={t("Fields that stay editable while locked")}>
+          {[...v.writableRecord, ...v.writableLines].filter((w) => w.field).length || t("None")}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("Fields set by the result")}>
+          {v.resultFields.filter((r) => r.field).length || t("None")}
+        </Descriptions.Item>
+        {v.mode === "record" && (
           <Descriptions.Item label={t("Allow amending approved records")}>
             {v.amendment
               ? [
                   t("Yes"),
-                  ...(v.amendmentLinesField
-                    ? [
-                        `${t("Lines saved with the record")}: ${
-                          fields.find((f) => f.name === v.amendmentLinesField)?.title ??
-                          v.amendmentLinesField
-                        }`,
-                      ]
+                  ...(v.fixedFields.length
+                    ? [`${t("Fields that cannot change in an amendment")}: ${v.fixedFields.length}`]
                     : []),
                   ...(v.revisionField
                     ? [
@@ -339,8 +363,12 @@ export function ProcessEditor({
                   statusField: undefined,
                   itemStatusField: undefined,
                   cancelGuard: undefined,
-                  amendmentLinesField: undefined,
+                  linesField: undefined,
                   revisionField: undefined,
+                  writableRecord: [],
+                  writableLines: [],
+                  resultFields: [],
+                  fixedFields: [],
                 })
               }
             />
@@ -355,8 +383,10 @@ export function ProcessEditor({
                 form.setFieldsValue({
                   itemStatusField: undefined,
                   amendment: false,
-                  amendmentLinesField: undefined,
+                  linesField: undefined,
                   revisionField: undefined,
+                  writableLines: [],
+                  fixedFields: [],
                 })
               }
               options={[
@@ -531,6 +561,17 @@ export function ProcessEditor({
           >
             <Switch />
           </Form.Item>
+          <LockSettings
+            api={api}
+            process={process}
+            mode={mode}
+            fields={fields}
+            linesOptions={fieldOptions(choices.itemsFields)}
+            linesFields={linesCollection?.fields ?? []}
+            owned={owned}
+            lockAfterApproval={lockAfterApproval}
+          />
+          <ResultFieldsSetting fields={resultChoices(fields, owned)} />
           <Form.Item
             name="customPage"
             label={t("Design the request page")}
@@ -594,21 +635,33 @@ export function ProcessEditor({
               {amendment && (
                 <>
                   <Form.Item
-                    name="amendmentLinesField"
-                    label={t("Lines saved with the record")}
+                    name="fixedFields"
+                    label={t("Fields that cannot change in an amendment")}
                     extra={t(
-                      "Optional. A one-to-many field of the record, such as the order's lines. Its rows are saved before the amendment and set back with the record.",
+                      "Optional. For example the supplier, the project or the currency: an amendment changes quantities and prices, not who the order is for.",
                     )}
                   >
                     <Select
+                      mode="multiple"
                       allowClear
-                      showSearch
                       optionFilterProp="label"
                       placeholder={t("None")}
-                      options={fieldOptions(choices.itemsFields)}
-                      data-testid="mhd-amendment-lines"
+                      options={fieldOptions(writableChoices(fields, owned))}
+                      data-testid="mhd-fixed-fields"
                     />
                   </Form.Item>
+                  {linesField && (
+                    <Form.Item
+                      name="keepApprovedLines"
+                      label={t("Approved lines cannot be deleted in an amendment")}
+                      extra={t(
+                        "Lines of the approved version can be changed but not deleted; lines added in the amendment can. Turn off to allow deleting them.",
+                      )}
+                      valuePropName="checked"
+                    >
+                      <Switch data-testid="mhd-keep-approved-lines" />
+                    </Form.Item>
+                  )}
                   <Form.Item
                     name="revisionField"
                     label={t("Revision number field")}
@@ -1358,5 +1411,315 @@ function ConditionRow({
         {t("Delete")}
       </Button>
     </Space>
+  );
+}
+
+/**
+ * What the lock covers: the record's lines (mode "record"), the fields that stay editable
+ * on a locked record and on its lines (or items), and a button that locks the records
+ * approved before.
+ */
+function LockSettings({
+  api,
+  process,
+  mode,
+  fields,
+  linesOptions,
+  linesFields,
+  owned,
+  lockAfterApproval,
+}: {
+  api: ApprovalsApi;
+  process: ProcessRow | null;
+  mode: FormValues["mode"];
+  fields: MetadataField[];
+  linesOptions: Array<{ value: string; label: string }>;
+  /** The fields of the lines (mode "record") or of the items; empty without them. */
+  linesFields: MetadataField[];
+  /** Fields the process writes itself. */
+  owned: Array<string | undefined>;
+  lockAfterApproval: boolean;
+}) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const itemStatusField = Form.useWatch("itemStatusField", form) as string | undefined;
+  return (
+    <Card
+      size="small"
+      style={{ marginBottom: 16 }}
+      title={t("What the lock covers")}
+      data-testid="mhd-lock-card"
+    >
+      {mode === "record" && (
+        <Form.Item
+          name="linesField"
+          label={t("Lines locked with the record")}
+          extra={t(
+            "Optional. A one-to-many field of the record, such as the order's lines. Its lines are locked with the record (none can be changed, deleted or added), and saved and set back with it in an amendment.",
+          )}
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder={t("None")}
+            options={linesOptions}
+            onChange={() => form.setFieldsValue({ writableLines: [] })}
+            data-testid="mhd-lines-field"
+          />
+        </Form.Item>
+      )}
+      <WritableList
+        name="writableRecord"
+        label={t("Fields of the record that stay editable while locked")}
+        fields={writableChoices(fields, owned)}
+        testId="mhd-writable-record"
+      />
+      {linesFields.length > 0 && (
+        <WritableList
+          name="writableLines"
+          label={
+            mode === "items"
+              ? t("Fields of the items that stay editable while locked")
+              : t("Fields of the lines that stay editable while locked")
+          }
+          fields={writableChoices(linesFields, [itemStatusField])}
+          testId="mhd-writable-lines"
+        />
+      )}
+      <Typography.Paragraph type="secondary">
+        {t(
+          "For example notes, or a status that may become Closed. Leave the values empty to allow any value. A save that changes nothing, and values NocoBase computes (formulas, dates of change), never count as a change.",
+        )}
+      </Typography.Paragraph>
+      <LockApprovedButton api={api} process={process} lockAfterApproval={lockAfterApproval} />
+    </Card>
+  );
+}
+
+/** A list of fields that stay editable while locked, each to any value or to listed ones. */
+function WritableList({
+  name,
+  label,
+  fields,
+  testId,
+}: {
+  name: "writableRecord" | "writableLines";
+  label: string;
+  fields: MetadataField[];
+  testId: string;
+}) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const rows = (Form.useWatch(name, form) as FormValues["writableRecord"] | undefined) ?? [];
+  const required = [{ required: true, message: t("Required.") }];
+  return (
+    <Form.Item label={label} data-testid={testId}>
+      <Form.List name={name}>
+        {(items, { add, remove }) => (
+          <>
+            {items.map((item) => {
+              const field = fields.find((f) => f.name === rows[item.name]?.field);
+              return (
+                <Space key={item.key} align="start" wrap style={{ display: "flex" }}>
+                  <Form.Item name={[item.name, "field"]} rules={required}>
+                    <Select
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder={t("Field")}
+                      style={{ width: 220 }}
+                      options={fields.map((f) => ({
+                        value: f.name,
+                        label: `${f.title} (${f.name})`,
+                      }))}
+                      onChange={() => form.setFieldValue([name, item.name, "values"], [])}
+                    />
+                  </Form.Item>
+                  <Form.Item name={[item.name, "values"]}>
+                    {field?.enum?.length ? (
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        style={{ width: 260 }}
+                        placeholder={t("Any value")}
+                        options={field.enum.map((o) => ({
+                          value: String(o.value),
+                          label: o.label,
+                        }))}
+                      />
+                    ) : (
+                      <Select
+                        mode="tags"
+                        open={false}
+                        disabled={!!field?.target}
+                        style={{ width: 260 }}
+                        placeholder={t("Any value")}
+                      />
+                    )}
+                  </Form.Item>
+                  <Button type="link" danger onClick={() => remove(item.name)}>
+                    {t("Delete")}
+                  </Button>
+                </Space>
+              );
+            })}
+            <Button size="small" onClick={() => add({ values: [] })}>
+              {t("Add field")}
+            </Button>
+          </>
+        )}
+      </Form.List>
+    </Form.Item>
+  );
+}
+
+/**
+ * Locks the records approved before the process kept them (or their lines) locked. Offered
+ * once the process is saved with "Keep the record locked after approval".
+ */
+function LockApprovedButton({
+  api,
+  process,
+  lockAfterApproval,
+}: {
+  api: ApprovalsApi;
+  process: ProcessRow | null;
+  lockAfterApproval: boolean;
+}) {
+  const { t } = useTranslation(NS);
+  const { message, modal } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  if (!process || !lockAfterApproval) return null;
+  const saved = process.lockAfterApproval;
+
+  const lock = () => {
+    modal.confirm({
+      title: t("Lock the records approved before?"),
+      content: t(
+        "Records whose latest request of this process is approved or cancelled, and that are not being amended, are locked as a new approval would lock them now (with their lines). Records locked by another request are left as they are.",
+      ),
+      onOk: async () => {
+        setBusy(true);
+        try {
+          const result = await api.lockApproved(process.id);
+          message.success(
+            t("{{count}} records locked, {{skipped}} left as they are.", {
+              count: result.locked,
+              skipped: result.skipped,
+            }),
+          );
+        } catch (e) {
+          message.error((e as ApiError).message ?? t("Something went wrong."));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
+
+  return (
+    <Button
+      size="small"
+      disabled={!saved}
+      loading={busy}
+      onClick={lock}
+      title={saved ? undefined : t("Save the process first.")}
+      data-testid="mhd-lock-approved"
+    >
+      {t("Lock records approved before")}
+    </Button>
+  );
+}
+
+/** Fields of the record set to a value when a request is approved or cancelled. */
+function ResultFieldsSetting({ fields }: { fields: MetadataField[] }) {
+  const { t } = useTranslation(NS);
+  const form = Form.useFormInstance<FormValues>();
+  const rows = (Form.useWatch("resultFields", form) as FormResult[] | undefined) ?? [];
+  const required = [{ required: true, message: t("Required.") }];
+  return (
+    <Form.Item
+      label={t("Fields set by the result")}
+      extra={t(
+        "Optional. For example the order's status becomes Approved when its request is approved, and Cancelled when the approval is cancelled. Written with the decision; the record's workflows run.",
+      )}
+      data-testid="mhd-result-fields"
+    >
+      <Form.List name="resultFields">
+        {(items, { add, remove }) => (
+          <>
+            {items.map((item) => {
+              const field = fields.find((f) => f.name === rows[item.name]?.field);
+              return (
+                <Space key={item.key} align="start" wrap style={{ display: "flex" }}>
+                  <Form.Item name={[item.name, "when"]}>
+                    <Select
+                      style={{ width: 160 }}
+                      options={[
+                        { value: "approved", label: t("When approved") },
+                        { value: "cancelled", label: t("When cancelled") },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item name={[item.name, "field"]} rules={required}>
+                    <Select
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder={t("Field")}
+                      style={{ width: 200 }}
+                      options={fields.map((f) => ({
+                        value: f.name,
+                        label: `${f.title} (${f.name})`,
+                      }))}
+                      onChange={() =>
+                        form.setFieldValue(["resultFields", item.name, "value"], undefined)
+                      }
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name={[item.name, "value"]}
+                    rules={[{ required: true, whitespace: true, message: t("Enter a value.") }]}
+                  >
+                    {field?.enum?.length ? (
+                      <Select
+                        style={{ width: 200 }}
+                        options={field.enum.map((o) => ({
+                          value: String(o.value),
+                          label: o.label,
+                        }))}
+                      />
+                    ) : field?.type === "boolean" ? (
+                      <Select
+                        style={{ width: 200 }}
+                        options={[
+                          { value: "true", label: t("Yes") },
+                          { value: "false", label: t("No") },
+                        ]}
+                      />
+                    ) : (
+                      <Input style={{ width: 200 }} placeholder={t("Value")} />
+                    )}
+                  </Form.Item>
+                  <Button type="link" danger onClick={() => remove(item.name)}>
+                    {t("Delete")}
+                  </Button>
+                </Space>
+              );
+            })}
+            <Button
+              size="small"
+              disabled={items.length >= 4}
+              onClick={() =>
+                add({
+                  when: rows.some((r) => r.when === "approved") ? "cancelled" : "approved",
+                })
+              }
+            >
+              {t("Add field")}
+            </Button>
+          </>
+        )}
+      </Form.List>
+    </Form.Item>
   );
 }

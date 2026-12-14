@@ -10,10 +10,12 @@ import {
   ITEM_STATUS_VALUES,
   missingStatusChoices,
   operatorsFor,
+  resultChoices,
   statusFieldDefinition,
   STATUS_VALUES,
   toFormValues,
   toProcessInput,
+  writableChoices,
 } from "../form";
 
 const field = (name: string, type: string, target: string | null = null): MetadataField => ({
@@ -426,23 +428,114 @@ describe("cancel guard in the form", () => {
   });
 });
 
+describe("locks in the form", () => {
+  const record: ProcessRow = { ...row, mode: "record", itemsField: null };
+  const lineFields = [field("qty", "integer"), field("received", "integer")];
+
+  it("sends writable fields with typed values, and leaves empty settings out", () => {
+    const values = {
+      ...toFormValues(record),
+      linesField: "lines",
+      writableRecord: [
+        { field: "code", values: [] },
+        { field: "total", values: ["5", " "] },
+        { field: undefined, values: [] },
+      ],
+      writableLines: [{ field: "received", values: [] }],
+    };
+    expect(toProcessInput(values, fields, lineFields).lockExceptions).toEqual({
+      record: [{ field: "code" }, { field: "total", values: [5] }],
+      lines: [{ field: "received" }],
+    });
+    // Without lines, only the record's are sent.
+    expect(
+      toProcessInput({ ...values, linesField: undefined }, fields, lineFields).lockExceptions,
+    ).toEqual({ record: [{ field: "code" }, { field: "total", values: [5] }], lines: [] });
+    const empty = toProcessInput(toFormValues(record), fields);
+    expect(empty).not.toHaveProperty("lockExceptions");
+    expect(empty).not.toHaveProperty("resultFields");
+    expect(empty).not.toHaveProperty("linesField");
+  });
+
+  it("reads and sends result fields, typed by the field", () => {
+    const values = toFormValues({
+      ...record,
+      lockExceptions: { record: [{ field: "total", values: [5] }], lines: [] },
+      resultFields: [
+        { when: "approved", field: "code", value: "ok" },
+        { when: "cancelled", field: "urgent", value: false },
+      ],
+    });
+    expect(values.writableRecord).toEqual([{ field: "total", values: ["5"] }]);
+    expect(values.resultFields).toEqual([
+      { when: "approved", field: "code", value: "ok" },
+      { when: "cancelled", field: "urgent", value: "false" },
+    ]);
+    expect(toProcessInput(values, fields).resultFields).toEqual([
+      { when: "approved", field: "code", value: "ok" },
+      { when: "cancelled", field: "urgent", value: false },
+    ]);
+  });
+
+  it("offers plain fields and many-to-one links, not keys or computed values", () => {
+    const list = [
+      ...fields,
+      { ...field("id", "bigInt"), interface: "id" },
+      field("doubled", "formula"),
+      field("updatedAt", "updatedAt"),
+      field("approval_status", "string"),
+    ];
+    expect(writableChoices(list, ["approval_status"]).map((f) => f.name)).toEqual([
+      "code",
+      "total",
+      "urgent",
+      "data",
+      "manager",
+      "department",
+    ]);
+    expect(resultChoices(list).map((f) => f.name)).toEqual([
+      "code",
+      "total",
+      "urgent",
+      "approval_status",
+    ]);
+  });
+});
+
 describe("amendments in the form", () => {
   const record: ProcessRow = { ...row, mode: "record", itemsField: null };
 
-  it("reads and sends the setting", () => {
+  it("reads the lines from the old setting and sends them with the process", () => {
     const values = toFormValues({
       ...record,
       amendment: { linesField: "lines", revisionField: "rev" },
     });
     expect(values).toMatchObject({
       amendment: true,
-      amendmentLinesField: "lines",
-      revisionField: "rev",
-    });
-    expect(toProcessInput(values, fields).amendment).toEqual({
       linesField: "lines",
       revisionField: "rev",
+      keepApprovedLines: true,
     });
+    const input = toProcessInput(values, fields);
+    expect(input.linesField).toBe("lines");
+    expect(input.amendment).toEqual({ revisionField: "rev" });
+  });
+
+  it("sends fixed fields, and approved lines only when they may be deleted", () => {
+    const values = {
+      ...toFormValues(record),
+      amendment: true,
+      linesField: "lines",
+      fixedFields: ["department"],
+      keepApprovedLines: false,
+    };
+    expect(toProcessInput(values, fields).amendment).toEqual({
+      fixedFields: ["department"],
+      keepApprovedLines: false,
+    });
+    expect(
+      toFormValues({ ...record, amendment: { keepApprovedLines: false } }).keepApprovedLines,
+    ).toBe(false);
   });
 
   it("sends an empty setting when only turned on, and none when off", () => {

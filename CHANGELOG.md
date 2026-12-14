@@ -12,6 +12,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Amendments: `fixedFields`, fields that cannot change during an amendment (`FIXED_IN_AMENDMENT`), and approved lines that can be changed but not deleted (`APPROVED_LINE`, on by default; `keepApprovedLines: false` turns it off).
 - Result fields (`resultFields`): a field of the record set to a value when a request is approved or cancelled, so a workflow is no longer needed for that.
 - `lockApproved`: locks the records a process approved before it kept them (or their lines) locked.
+- Process editor: a "What the lock covers" card with "Lines locked with the record" (which replaces "Lines saved with the record"), the fields of the record and of the lines that stay editable while locked (with their allowed values), and a "Lock records approved before" button. New "Fields set by the result", and in amendments "Fields that cannot change in an amendment" and "Approved lines cannot be deleted in an amendment".
 
 ### Changed
 

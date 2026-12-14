@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.14] - 2026-12-14
+
 ### Added
 
 - Amend an approved record: a process with the new `amendment` setting lets its initiators whose role has the new **pm.mhd-approvals.amend** permission change an approved record and send it for approval again (`requestAmendment`, with a required reason). The record's values and its lines (optional `linesField`) are saved first; the approved request stays approved; the record cannot be deleted until the amendment ends. The amendment's request is numbered `<number>-R<revision>`. Approved: an optional integer `revisionField` gets the revision number. Rejected, withdrawn or discarded (`discardAmendment`): the record and its lines are set back to the saved version, in the same transaction (`RESTORE_FAILED` refuses the decision if that is not possible).

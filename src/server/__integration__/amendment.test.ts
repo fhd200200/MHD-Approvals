@@ -226,6 +226,21 @@ describe("amending an approved record", () => {
     expect(data.amendmentId).toBe(started.amendment.id);
     expect((await order(orderId)).get("approval_status")).toBe("in_review");
 
+    // The submitted values leave out what the plugin writes itself (status, revision),
+    // although the stored snapshot has them; the document's own fields stay.
+    const stored = (
+      await w.app.db.getRepository("mhdApprovalRequests").findOne({ filterByTk: b.id })
+    )?.get("snapshot") as { record: Record<string, unknown> };
+    expect(stored.record).toHaveProperty("approval_status");
+    const shown = (submitted.data as { snapshot: { record: Record<string, unknown> } }).snapshot;
+    expect(shown.record).toMatchObject({ code: "AM-1", total: 250 });
+    expect(shown.record).not.toHaveProperty("approval_status");
+    expect(shown.record).not.toHaveProperty("rev");
+    const original = await call(await amender(), "get", { requestId: request.id });
+    expect(
+      (original.data as { snapshot: { record: Record<string, unknown> } }).snapshot.record,
+    ).not.toHaveProperty("approval_status");
+
     await approveAll(b);
     const record = await order(orderId);
     expect(record.get("approval_status")).toBe("approved");

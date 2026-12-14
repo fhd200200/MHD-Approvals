@@ -222,13 +222,16 @@ export class StatusWriter {
     const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
     let updated = 0;
     let records = 0;
+    // The column name: it differs from the attribute when the database is underscored, and
+    // Sequelize passes group and order strings through as they are.
+    const keyColumn = this.db.sequelize.col(columnOf(requests, "sourceKey"));
     let after: string | null = null;
     for (;;) {
       const page = (await requests.findAll({
         where: { ...scope, ...(after === null ? {} : { sourceKey: { [Op.gt]: after } }) },
         attributes: ["sourceKey"],
-        group: ["sourceKey"],
-        order: [["sourceKey", "ASC"]],
+        group: [keyColumn],
+        order: [[keyColumn, "ASC"]],
         limit: size,
         raw: true,
       })) as unknown as Array<{ sourceKey: string }>;
@@ -365,8 +368,8 @@ export class StatusWriter {
     const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
     const ids = (await requests.findAll({
       where: { ...scope, sourceKey: { [Op.in]: keys } },
-      attributes: [[fn("MAX", col("id")), "id"]],
-      group: ["sourceKey"],
+      attributes: [[fn("MAX", col(columnOf(requests, "id"))), "id"]],
+      group: [col(columnOf(requests, "sourceKey"))],
       raw: true,
       transaction,
     })) as unknown as Array<{ id: number | string }>;
@@ -378,4 +381,9 @@ export class StatusWriter {
     })) as unknown as Array<{ id: number; sourceKey: string; status: RequestStatus }>;
     return new Map(rows.map((r) => [r.sourceKey, { id: Number(r.id), status: r.status }]));
   }
+}
+
+/** The database column of a model attribute (underscored databases rename them). */
+function columnOf(model: { rawAttributes: Record<string, { field?: string }> }, attribute: string) {
+  return model.rawAttributes[attribute]?.field ?? attribute;
 }

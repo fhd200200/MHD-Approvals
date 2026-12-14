@@ -31,12 +31,17 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
 
   integration:
-    name: Integration (${{ matrix.db }})
+    name: Integration (${{ matrix.db }}${{ matrix.underscored && ', underscored' || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         db: [postgres, mysql]
+        underscored: [false]
+        include:
+          # NocoBase apps can be set up with snake_case columns (DB_UNDERSCORED).
+          - db: postgres
+            underscored: true
     services:
       postgres:
         image: postgres:16
@@ -76,3 +81,4 @@ jobs:
         env:
           DB_DIALECT: ${{ matrix.db }}
           DB_PORT: ${{ matrix.db == 'mysql' && '3306' || '5432' }}
+          DB_UNDERSCORED: ${{ matrix.underscored && 'true' || '' }}

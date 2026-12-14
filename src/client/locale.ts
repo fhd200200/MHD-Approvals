@@ -371,10 +371,36 @@ export const AR: Record<string, string> = {
   "Allow amending approved records": "السماح بتعديل السجلات المعتمدة",
   "Users who may submit with this process and whose role has the pm.mhd-approvals.amend permission can open an approved record for changes, with a reason, and send it for approval again. If the change is rejected, withdrawn or discarded, the record goes back to the approved version.":
     "المستخدمون المسموح لهم بالإرسال بهذا المسار، ولدورهم صلاحية pm.mhd-approvals.amend، يمكنهم فتح سجل معتمد للتعديل مع ذكر السبب، ثم إرساله للاعتماد من جديد. إذا رُفض التعديل أو سُحب أو أُلغي، يعود السجل إلى نسخته المعتمدة.",
-  "Lines saved with the record": "البنود المحفوظة مع السجل",
-  "Optional. A one-to-many field of the record, such as the order's lines. Its rows are saved before the amendment and set back with the record.":
-    "اختياري. حقل واحد-إلى-متعدد في السجل، مثل بنود الأمر. تُحفظ صفوفه قبل التعديل وتعود مع السجل.",
   "Revision number field": "حقل رقم المراجعة",
+  "What the lock covers": "ما يشمله القفل",
+  "Lines locked with the record": "البنود المقفلة مع السجل",
+  "Optional. A one-to-many field of the record, such as the order's lines. Its lines are locked with the record (none can be changed, deleted or added), and saved and set back with it in an amendment.":
+    "اختياري. حقل واحد-إلى-متعدد في السجل، مثل بنود الأمر. تُقفل بنوده مع السجل (لا يمكن تغيير بند أو حذفه أو إضافة بند)، وتُحفظ وتعود معه عند التعديل.",
+  "Fields that stay editable while locked": "الحقول القابلة للتعديل أثناء القفل",
+  "Fields of the record that stay editable while locked": "حقول السجل القابلة للتعديل أثناء القفل",
+  "Fields of the lines that stay editable while locked": "حقول البنود القابلة للتعديل أثناء القفل",
+  "Fields of the items that stay editable while locked": "حقول البنود القابلة للتعديل أثناء القفل",
+  "For example notes, or a status that may become Closed. Leave the values empty to allow any value. A save that changes nothing, and values NocoBase computes (formulas, dates of change), never count as a change.":
+    "مثل الملاحظات، أو حالة يمكن أن تصبح «مغلق». اترك القيم فارغة للسماح بأي قيمة. الحفظ الذي لا يغيّر شيئًا، والقيم التي يحسبها NocoBase (الصيغ وتواريخ التعديل)، لا تُعدّ تغييرًا.",
+  "Any value": "أي قيمة",
+  "Add field": "إضافة حقل",
+  "Lock records approved before": "قفل السجلات المعتمدة سابقًا",
+  "Lock the records approved before?": "قفل السجلات المعتمدة سابقًا؟",
+  "Records whose latest request of this process is approved or cancelled, and that are not being amended, are locked as a new approval would lock them now (with their lines). Records locked by another request are left as they are.":
+    "السجلات التي آخر طلب لها في هذا المسار معتمد أو ملغى، وليست قيد التعديل، تُقفل كما يقفلها اعتماد جديد الآن (مع بنودها). السجلات المقفلة بطلب آخر تبقى كما هي.",
+  "{{count}} records locked, {{skipped}} left as they are.":
+    "قُفل {{count}} سجل، وبقي {{skipped}} كما هو.",
+  "Fields set by the result": "حقول تُكتب حسب النتيجة",
+  "Optional. For example the order's status becomes Approved when its request is approved, and Cancelled when the approval is cancelled. Written with the decision; the record's workflows run.":
+    "اختياري. مثلًا تصبح حالة الأمر «معتمد» عند اعتماد طلبه، و«ملغى» عند إلغاء الاعتماد. تُكتب مع القرار، وتعمل سير عمل السجل.",
+  "When approved": "عند الاعتماد",
+  "When cancelled": "عند الإلغاء",
+  "Fields that cannot change in an amendment": "حقول لا تتغير أثناء التعديل",
+  "Optional. For example the supplier, the project or the currency: an amendment changes quantities and prices, not who the order is for.":
+    "اختياري. مثل المورد أو المشروع أو العملة: التعديل يغيّر الكميات والأسعار، لا الجهة التي يخصها الأمر.",
+  "Approved lines cannot be deleted in an amendment": "لا تُحذف البنود المعتمدة أثناء التعديل",
+  "Lines of the approved version can be changed but not deleted; lines added in the amendment can. Turn off to allow deleting them.":
+    "يمكن تغيير بنود النسخة المعتمدة دون حذفها، أما البنود المضافة في التعديل فيمكن حذفها. أوقفه للسماح بحذفها.",
   "Optional. An integer field of the record that is set to the revision number (1, 2, …) when an amendment is approved. Only the approval process can change it.":
     "اختياري. حقل رقم صحيح في السجل يُكتب فيه رقم المراجعة (1، 2، …) عند اعتماد التعديل. لا يغيّره إلا مسار الاعتماد.",
   "This record already has an open amendment.": "لهذا السجل تعديل مفتوح بالفعل.",

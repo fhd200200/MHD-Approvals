@@ -180,18 +180,39 @@ test("the editor turns amendments on and adds the missing status choice", async 
   await expect(warning).toContainText("in_amendment");
   await drawer.getByTestId("mhd-add-status-choices").click();
   await expect(warning).toHaveCount(0);
-  await choose(drawer, page, "Lines saved with the record", "Lines");
+  await choose(drawer, page, "Lines locked with the record", "Lines");
   await choose(drawer, page, "Revision number field", "Revision");
+  // Approved lines are kept by default; this order lets them go.
+  const keep = drawer.getByTestId("mhd-keep-approved-lines");
+  await expect(keep).toHaveAttribute("aria-checked", "true");
+  await keep.click();
+  // The code stays editable while the order is locked.
+  const writable = drawer.getByTestId("mhd-writable-record");
+  await writable.getByRole("button", { name: "Add field" }).click();
+  await writable.locator(".ant-select").first().click();
+  await page
+    .locator(".ant-select-dropdown:visible .ant-select-item-option", { hasText: "(code)" })
+    .first()
+    .click();
   await docShot(page, "amendment-settings");
   await drawer.getByRole("button", { name: "Next" }).click();
-  await expect(drawer).toContainText("Lines saved with the record: Lines");
+  await expect(drawer).toContainText("Lines locked with the record");
   await page.getByTestId("mhd-save-process").click();
   await expect(drawer).toHaveCount(0);
 
-  const saved = await call<{ amendment: unknown }>(request, adminToken, "mhdApprovals:getProcess", {
-    id: processId,
+  const saved = await call<{ amendment: unknown; linesField: string; lockExceptions: unknown }>(
+    request,
+    adminToken,
+    "mhdApprovals:getProcess",
+    { id: processId },
+  );
+  expect(saved.linesField).toBe("lines");
+  expect(saved.amendment).toEqual({
+    linesField: "lines",
+    revisionField: "rev",
+    keepApprovedLines: false,
   });
-  expect(saved.amendment).toEqual({ linesField: "lines", revisionField: "rev" });
+  expect(saved.lockExceptions).toEqual({ record: [{ field: "code" }], lines: [] });
 });
 
 test("a reviewer without the permission sees no amend button", async ({ page }) => {

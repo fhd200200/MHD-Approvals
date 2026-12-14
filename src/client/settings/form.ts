@@ -1,12 +1,15 @@
 import type {
   Agreement,
   CancelGuard,
+  LockExceptions,
   MetadataField,
   ProcessInput,
   ProcessMatrix,
   ProcessRow,
   RecordStatus,
   RequestStatus,
+  ResultField,
+  WritableField,
 } from "../api";
 
 /** Operators the server accepts for step conditions. */
@@ -63,13 +66,34 @@ export interface FormValues {
   itemStatusField?: string;
   /** Cancel guard as "collection.field" (names have no dots), see `cancelGuardChoices`. */
   cancelGuard?: string;
+  /** Record mode: the record's has-many field whose rows are locked (and amended) with it. */
+  linesField?: string;
+  /** Fields still writable while locked: of the record, and of its lines (or items). */
+  writableRecord: FormWritable[];
+  writableLines: FormWritable[];
+  /** Fields set when a request is approved or cancelled. */
+  resultFields: FormResult[];
   /** Approved records may be amended (record mode). */
   amendment: boolean;
-  /** The record's has-many field whose rows are saved and restored with it. */
-  amendmentLinesField?: string;
   /** The record's integer field set to the revision number when an amendment is approved. */
   revisionField?: string;
+  /** Fields of the record that cannot change during an amendment. */
+  fixedFields: string[];
+  /** The approved lines can be changed but not deleted during an amendment. */
+  keepApprovedLines: boolean;
   enabled: boolean;
+}
+
+/** A writable field as the form edits it: any value when `values` is empty. */
+export interface FormWritable {
+  field?: string;
+  values: string[];
+}
+
+export interface FormResult {
+  when: "approved" | "cancelled";
+  field?: string;
+  value?: string;
 }
 
 export interface FormMatrix {
@@ -140,7 +164,12 @@ export function emptyForm(notificationChannel?: string): FormValues {
     steps: [emptyStep()],
     lockAfterApproval: true,
     customPage: false,
+    writableRecord: [],
+    writableLines: [],
+    resultFields: [],
     amendment: false,
+    fixedFields: [],
+    keepApprovedLines: true,
     useMatrix: false,
     matrix: emptyMatrix(),
     enabled: true,
@@ -218,11 +247,37 @@ export function toFormValues(row: ProcessRow): FormValues {
     cancelGuard: row.cancelGuard
       ? `${row.cancelGuard.collectionName}.${row.cancelGuard.field}`
       : undefined,
+    linesField: row.linesField ?? row.amendment?.linesField ?? undefined,
+    writableRecord: (row.lockExceptions?.record ?? []).map(writableToForm),
+    writableLines: (row.lockExceptions?.lines ?? []).map(writableToForm),
+    resultFields: (row.resultFields ?? []).map((r) => ({
+      when: r.when,
+      field: r.field,
+      value: String(r.value),
+    })),
     amendment: !!row.amendment,
-    amendmentLinesField: row.amendment?.linesField ?? undefined,
     revisionField: row.amendment?.revisionField ?? undefined,
+    fixedFields: row.amendment?.fixedFields ?? [],
+    keepApprovedLines: row.amendment?.keepApprovedLines !== false,
     enabled: row.enabled,
   };
+}
+
+function writableToForm(w: WritableField): FormWritable {
+  return { field: w.field, values: (w.values ?? []).map(String) };
+}
+
+/** Writable fields as the server takes them: values typed by the field, empty lists left out. */
+function toWritable(list: FormWritable[], fields: MetadataField[]): WritableField[] {
+  const byName = new Map(fields.map((f) => [f.name, f]));
+  return list
+    .filter((w): w is FormWritable & { field: string } => !!w.field)
+    .map((w) => {
+      const values = w.values
+        .filter((v) => v.trim() !== "")
+        .map((v) => convertListItem(v, byName.get(w.field)));
+      return values.length ? { field: w.field, values } : { field: w.field };
+    });
 }
 
 function convertListItem(text: string, field: MetadataField | undefined): string | number {
@@ -251,9 +306,21 @@ const blankToUndefined = (value: string | undefined) => {
  * field (numbers for numeric fields, lists for `in` / `notIn`); only the reviewer
  * source the user chose is sent.
  */
-export function toProcessInput(values: FormValues, fields: MetadataField[]): ProcessInput {
+export function toProcessInput(
+  values: FormValues,
+  fields: MetadataField[],
+  /** The fields of the lines (or items), to type their writable values. */
+  linesFields: MetadataField[] = [],
+): ProcessInput {
   const byName = new Map(fields.map((f) => [f.name, f]));
   const description = blankToUndefined(values.description);
+  const results: ResultField[] = values.resultFields
+    .filter((r): r is FormResult & { field: string } => !!r.field)
+    .map((r) => ({
+      when: r.when,
+      field: r.field,
+      value: convert(r.value ?? "", byName.get(r.field)),
+    }));
   return {
     title: values.title.trim(),
     ...(description ? { description } : {}),
@@ -303,16 +370,66 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
       ? { itemStatusField: values.itemStatusField }
       : {}),
     ...(values.cancelGuard ? { cancelGuard: parseCancelGuard(values.cancelGuard) } : {}),
+    ...(values.mode === "record" && values.linesField ? { linesField: values.linesField } : {}),
+    ...lockExceptionsInput(values, fields, linesFields),
+    ...(results.length ? { resultFields: results } : {}),
     ...(values.mode === "record" && values.amendment
       ? {
           amendment: {
-            ...(values.amendmentLinesField ? { linesField: values.amendmentLinesField } : {}),
             ...(values.revisionField ? { revisionField: values.revisionField } : {}),
+            ...(values.fixedFields.length ? { fixedFields: values.fixedFields } : {}),
+            ...(values.keepApprovedLines ? {} : { keepApprovedLines: false }),
           },
         }
       : {}),
     enabled: values.enabled,
   };
+}
+
+/** The fields still writable while locked; the lines' only when the process has lines. */
+function lockExceptionsInput(
+  values: FormValues,
+  fields: MetadataField[],
+  linesFields: MetadataField[],
+): { lockExceptions?: LockExceptions } {
+  const hasLines = values.mode === "items" || !!values.linesField;
+  const record = toWritable(values.writableRecord, fields);
+  const lines = hasLines ? toWritable(values.writableLines, linesFields) : [];
+  return record.length || lines.length ? { lockExceptions: { record, lines } } : {};
+}
+
+/** Types NocoBase computes or keeps itself: a lock never counts them, and they cannot be set. */
+const AUTOMATIC_TYPES = new Set([
+  "formula",
+  "createdAt",
+  "updatedAt",
+  "createdBy",
+  "updatedBy",
+  "sort",
+]);
+
+/**
+ * Fields that may stay writable while locked, or be fixed in an amendment: plain fields and
+ * many-to-one links, not keys, passwords or values NocoBase computes. The server checks more
+ * (fields the process writes, the lines' link to the record).
+ */
+export function writableChoices(fields: MetadataField[], exclude: Array<string | undefined> = []) {
+  const skip = new Set(exclude.filter(Boolean));
+  return fields.filter(
+    (f) =>
+      !skip.has(f.name) &&
+      !AUTOMATIC_TYPES.has(f.type) &&
+      f.interface !== "id" &&
+      f.type !== "password" &&
+      (!f.target || f.type === "belongsTo"),
+  );
+}
+
+/** Fields a request's result can set: plain fields, not keys or computed values. */
+export function resultChoices(fields: MetadataField[], exclude: Array<string | undefined> = []) {
+  return writableChoices(fields, exclude).filter(
+    (f) => !f.target && !["json", "jsonb", "array", "set"].includes(f.type),
+  );
 }
 
 /**

@@ -40,14 +40,44 @@ export interface ProcessRow {
   cancelGuard?: CancelGuard | null;
   /** Approved records may be amended and sent for approval again (record mode). */
   amendment?: AmendmentSetting | null;
+  /** Record mode: the record's has-many field whose rows are locked (and amended) with it. */
+  linesField?: string | null;
+  /** Fields still writable on a locked record and on its lines (or items). */
+  lockExceptions?: LockExceptions | null;
+  /** Fields of the record set to a value when a request is approved or cancelled. */
+  resultFields?: ResultField[] | null;
   enabled: boolean;
   revision: number;
 }
 
-/** Amending approved records: the lines saved with the record, and the revision number field. */
+/**
+ * Amending approved records: the revision number field, the fields that cannot change, and
+ * whether the approved lines stay (they cannot be deleted unless `keepApprovedLines` is
+ * false). `linesField` is read from processes saved before it moved to the process.
+ */
 export interface AmendmentSetting {
   linesField?: string;
   revisionField?: string;
+  fixedFields?: string[];
+  keepApprovedLines?: boolean;
+}
+
+/** A field still writable while locked, to any value or only to the listed ones. */
+export interface WritableField {
+  field: string;
+  values?: Array<string | number>;
+}
+
+export interface LockExceptions {
+  record: WritableField[];
+  lines: WritableField[];
+}
+
+/** A field of the record set to a value when a request ends this way. */
+export interface ResultField {
+  when: "approved" | "cancelled";
+  field: string;
+  value: string | number | boolean;
 }
 
 /** A many-to-one field of another collection that points to the process's records. */
@@ -100,8 +130,14 @@ export type ProcessInput = Omit<
   | "itemStatusField"
   | "cancelGuard"
   | "amendment"
+  | "linesField"
+  | "lockExceptions"
+  | "resultFields"
 > & {
   amendment?: AmendmentSetting;
+  linesField?: string;
+  lockExceptions?: LockExceptions;
+  resultFields?: ResultField[];
   numberFormat?: string;
   statusField?: string;
   itemStatusField?: string;
@@ -373,6 +409,8 @@ export class ApprovalsApi {
   metadata = () => this.call<Metadata>("metadata");
   backfillStatus = (id: number) =>
     this.call<{ updated: number; records: number; items: number }>("backfillStatus", { id });
+  lockApproved = (id: number) =>
+    this.call<{ locked: number; skipped: number }>("lockApproved", { id });
 
   /**
    * Adds a field to a collection through NocoBase's collection manager, with the user's own

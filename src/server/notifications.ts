@@ -36,10 +36,16 @@ export function noticeMessage(
           };
     case "completed": {
       const status = STATUS[lang][payload.status ?? ""] ?? String(payload.status);
+      const restored = payload.restored
+        ? lang === "ar"
+          ? "أُعيد السجل إلى نسخته المعتمدة."
+          : "The record was set back to its approved version."
+        : "";
       return {
         title: `${status}: ${ref}`,
         content:
-          comment || (lang === "ar" ? "اكتمل طلب الاعتماد." : "The approval request is complete."),
+          [comment, restored].filter(Boolean).join("\n") ||
+          (lang === "ar" ? "اكتمل طلب الاعتماد." : "The approval request is complete."),
       };
     }
     case "returned":

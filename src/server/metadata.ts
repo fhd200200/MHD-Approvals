@@ -157,6 +157,7 @@ export function validateProcess(db: Database, input: ProcessInput): void {
   validateStatusField(source, input);
   validateItemStatusField(db, source, input);
   if (input.cancelGuard) cancelGuardBinding(db, input.collectionName, input.cancelGuard);
+  validateAmendment(db, source, input);
   for (const step of input.steps) {
     if (step.reviewerField) {
       const { last } = resolvePath(db, input.collectionName, step.reviewerField);
@@ -241,6 +242,60 @@ function validateStatusField(source: Collection, input: ProcessInput): void {
   }
   for (const match of input.matrix?.matches ?? []) used.add(match.recordField);
   if (used.has(name)) fail("is used by the process (title, reviewers, conditions or matrix).");
+}
+
+/** The lines an amendment keeps with the record: a one-to-many field of the record. */
+export function amendmentLines(
+  db: Database,
+  sourceName: string,
+  linesField: string,
+): { collection: Collection; foreignKey: string; sourceKey: string } {
+  const source = db.getCollection(sourceName);
+  const field = source?.getField(linesField);
+  const lines = db.getCollection(field?.target as string);
+  if (field?.type !== "hasMany" || !isSourceCollection(lines) || lines.name === sourceName) {
+    throw new ApprovalError(
+      "INVALID_PROCESS",
+      `Amendment lines "${linesField}" must be a one-to-many field of "${sourceName}".`,
+    );
+  }
+  return {
+    collection: lines,
+    foreignKey: field.options.foreignKey as string,
+    sourceKey: (field.options.sourceKey as string | undefined) ?? primaryKey(source),
+  };
+}
+
+/**
+ * Amendments (mode "record"): the lines field (see `amendmentLines`) and the revision field,
+ * a whole-number field of the record that is not a key and that the process does not read.
+ */
+function validateAmendment(db: Database, source: Collection, input: ProcessInput): void {
+  const amendment = input.amendment;
+  if (!amendment) return;
+  const fail = (why: string): never => {
+    throw new ApprovalError("INVALID_PROCESS", `Amendments: ${why}`);
+  };
+  if (input.mode !== "record") fail("only whole-record approvals can be amended.");
+  if (amendment.linesField) amendmentLines(db, source.name, amendment.linesField);
+  const name = amendment.revisionField;
+  if (!name) return;
+  const field = source.getField(name);
+  if (!field || !["integer", "bigInt"].includes(field.type) || isSensitive(field)) {
+    fail(`the revision field "${name}" must be a whole-number field of "${source.name}".`);
+  }
+  const f = field as Field;
+  if (f.options.primaryKey || f.options.unique || name === primaryKey(source)) {
+    fail("the revision field cannot be a key or a unique field.");
+  }
+  if (f.options.allowNull === false) fail("the revision field must accept empty values.");
+  const used = new Set<string>([input.titleField]);
+  for (const step of input.steps) {
+    if (step.reviewerField) used.add(step.reviewerField.split(".")[0] as string);
+    for (const c of step.conditions) used.add(c.field.split(".")[0] as string);
+  }
+  for (const match of input.matrix?.matches ?? []) used.add(match.recordField);
+  if (used.has(name)) fail("the revision field is used by the process.");
 }
 
 /**

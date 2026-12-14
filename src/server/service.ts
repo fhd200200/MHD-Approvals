@@ -46,11 +46,21 @@ import {
   titledAssociations,
   validateProcess,
 } from "./metadata";
-import type { Effects } from "./effects";
+import type { ApprovalEvent, Effects } from "./effects";
+import {
+  diffVersions,
+  readVersion,
+  restoreVersion,
+  type AmendmentSetting,
+  type StoredVersion,
+  type VersionDiff,
+} from "./amendments";
 import { formatNumber, numberPeriod } from "../shared/numbering";
+import type { SnapshotField } from "../shared/fields";
 import { fromEngine } from "./effects";
-import { parentMarker } from "./guards";
-import { ApprovalStore } from "./store";
+import { amendmentMarker, parentMarker } from "./guards";
+import { ApprovalStore, type TaskChanges } from "./store";
+import type { RecordFieldStatus } from "./status-field";
 import type { ProcessInput, ProcessMatrix } from "./validation";
 
 type Data = Record<string, unknown>;
@@ -74,6 +84,7 @@ interface ProcessRow {
   statusField?: string | null;
   itemStatusField?: string | null;
   cancelGuard?: { collectionName: string; field: string } | null;
+  amendment?: AmendmentSetting | null;
   enabled: boolean;
   revision: number;
 }
@@ -175,6 +186,7 @@ export class ApprovalService {
         statusField: values.statusField ?? null,
         itemStatusField: values.itemStatusField ?? null,
         cancelGuard: values.cancelGuard ?? null,
+        amendment: values.amendment ?? null,
       };
       if (id === undefined) return Processes.create({ ...row, revision: 1 }, { transaction });
       const existing = await Processes.findOne({
@@ -327,7 +339,11 @@ export class ApprovalService {
   async statusFields(transaction?: Transaction): Promise<Map<string, Set<string>>> {
     const rows = await this.store.model("mhdApprovalProcesses").findAll({
       where: {
-        [Op.or]: [{ statusField: { [Op.ne]: null } }, { itemStatusField: { [Op.ne]: null } }],
+        [Op.or]: [
+          { statusField: { [Op.ne]: null } },
+          { itemStatusField: { [Op.ne]: null } },
+          { amendment: { [Op.ne]: null } },
+        ],
       },
       ...(transaction ? { transaction } : {}),
     });
@@ -336,6 +352,8 @@ export class ApprovalService {
       map.set(name, (map.get(name) ?? new Set()).add(field));
     for (const p of rows.map((row) => processRow(row))) {
       if (p.statusField) add(p.collectionName, p.statusField);
+      // The amendments' revision number: also written by the plugin only.
+      if (p.amendment?.revisionField) add(p.collectionName, p.amendment.revisionField);
       if (!p.itemStatusField || !this.db.getCollection(p.collectionName)) continue;
       const binding = bindingOf(this.db, { ...p, itemsField: p.itemsField ?? undefined });
       if (binding.items) add(binding.items.collectionName, p.itemStatusField);
@@ -484,11 +502,17 @@ export class ApprovalService {
       }
       const sourceKey = String(locked.get(pk));
 
+      // Read under the record's lock: every change to an amendment holds it first.
+      const amendment = await this.openAmendment(collection.name, sourceKey, transaction);
       const policy = submissionPolicy(
         await this.history(collection.name, sourceKey, transaction),
         who.userId,
         String(process.id),
+        amendment ? amendmentRef(amendment) : null,
       );
+      const amendmentId =
+        policy.kind === "amendment" || policy.kind === "resubmit" ? policy.amendmentId : undefined;
+      const amendmentInfo = amendment && amendmentId ? amendmentSummary(amendment) : null;
 
       const paths = process.steps.flatMap((s) => [
         ...(s.reviewerField ? [s.reviewerField] : []),
@@ -555,7 +579,10 @@ export class ApprovalService {
       const state = startRequest(steps, itemKeys);
 
       const title = String(data[process.titleField] ?? `#${sourceKey}`).slice(0, 200);
-      const number = await this.requestNumber(process, policy, transaction);
+      const number =
+        policy.kind === "amendment" && amendment
+          ? await this.amendmentNumber(amendment, transaction)
+          : await this.requestNumber(process, policy, transaction);
       const request = await this.store.model("mhdApprovalRequests").create(
         {
           number,
@@ -573,7 +600,8 @@ export class ApprovalService {
           currentStep: 0,
           steps,
           version: 1,
-          previousRequestId: policy.kind === "resubmit" ? Number(policy.previousRequestId) : null,
+          previousRequestId: policy.kind === "new" ? null : Number(policy.previousRequestId),
+          amendmentId: amendmentId ? Number(amendmentId) : null,
           lockAfterApproval: process.lockAfterApproval,
           notificationChannel: process.notificationChannel ?? null,
           snapshot: { record: snapshotOf(collection, data), items: itemSnapshots },
@@ -581,6 +609,9 @@ export class ApprovalService {
         { transaction },
       );
       const requestId = request.get("id") as number;
+      if (amendment && amendmentId) {
+        await amendment.update({ requestId }, { transaction });
+      }
 
       await this.store.model("mhdApprovalItems").bulkCreate(
         itemKeys.map((itemKey) => ({ requestId, itemKey, status: "pending" })),
@@ -626,11 +657,15 @@ export class ApprovalService {
           stepIndex: 0,
           comment: input.comment ?? null,
           data:
-            policy.kind === "resubmit"
-              ? { previousRequestId: policy.previousRequestId, ...via }
-              : actor
+            policy.kind === "new"
+              ? actor
                 ? null
-                : via,
+                : via
+              : {
+                  previousRequestId: policy.previousRequestId,
+                  ...(amendmentInfo ? { amendment: amendmentInfo } : {}),
+                  ...via,
+                },
         },
         { transaction },
       );
@@ -642,9 +677,14 @@ export class ApprovalService {
             policy.kind === "resubmit"
               ? {
                   type: "resubmitted",
-                  data: { previousRequestId: Number(policy.previousRequestId) },
+                  data: {
+                    previousRequestId: Number(policy.previousRequestId),
+                    ...(amendmentInfo ? { amendment: amendmentInfo } : {}),
+                  },
                 }
-              : { type: "submitted" },
+              : amendmentInfo
+                ? { type: "submitted", data: { amendment: amendmentInfo } }
+                : { type: "submitted" },
           ],
           actorId: who.userId,
           comment: input.comment ?? null,
@@ -663,8 +703,10 @@ export class ApprovalService {
       request.get("initiatorId") === actor.userId ||
       taskUserIds.has(actor.userId) ||
       hasCapability(actor, "listAll") ||
-      // Whoever may cancel approved requests opens them (the record must still be visible).
-      hasCapability(actor, "cancelApproved")
+      // Whoever may cancel or amend approved requests opens them (the record must still be
+      // visible).
+      hasCapability(actor, "cancelApproved") ||
+      hasCapability(actor, "amendApproved")
     );
   }
 
@@ -735,24 +777,7 @@ export class ApprovalService {
         itemIds,
         decision: input.decision,
       });
-      const changes = await this.store.persist(
-        request,
-        state,
-        transition,
-        actor.userId,
-        input.comment,
-        transaction,
-      );
-      await this.effects?.emit(
-        {
-          request,
-          events: fromEngine(transition.events),
-          actorId: actor.userId,
-          comment: input.comment ?? null,
-          changes,
-        },
-        transaction,
-      );
+      await this.finish(request, state, transition, actor.userId, input.comment, transaction);
       return this.summary(request);
     });
   }
@@ -803,24 +828,7 @@ export class ApprovalService {
         transaction,
       );
       const transition = withdrawRequest(state, actor.userId, request.get("initiatorId") as UserId);
-      const changes = await this.store.persist(
-        request,
-        state,
-        transition,
-        actor.userId,
-        input.comment,
-        transaction,
-      );
-      await this.effects?.emit(
-        {
-          request,
-          events: fromEngine(transition.events),
-          actorId: actor.userId,
-          comment: input.comment ?? null,
-          changes,
-        },
-        transaction,
-      );
+      await this.finish(request, state, transition, actor.userId, input.comment, transaction);
       return this.summary(request);
     });
   }
@@ -842,6 +850,7 @@ export class ApprovalService {
         transaction,
       );
       const transition = cancelRequest(state, actor.userId);
+      await this.requireCurrentApproval(request, transaction);
       await this.requireNothingGuarded(request, transaction);
       const changes = await this.store.persist(
         request,
@@ -864,6 +873,515 @@ export class ApprovalService {
       );
       return this.summary(request);
     });
+  }
+
+  /**
+   * Persists a decision or a withdrawal and emits its effects. A request that submits an
+   * amendment and ends here closes it: approved, the record keeps its changes and gets its
+   * revision number; rejected or withdrawn, the record and its lines are set back to the
+   * approved version. Either way the record's status field reads "approved" again.
+   */
+  private async finish(
+    request: Model,
+    state: EngineState,
+    transition: ReturnType<typeof decide>,
+    actorId: UserId,
+    comment: string | undefined,
+    transaction: Transaction,
+  ): Promise<void> {
+    let events = fromEngine(transition.events);
+    const status = transition.state.status;
+    const amendmentId = request.get("amendmentId") as number | string | null;
+    const ending =
+      amendmentId !== null &&
+      amendmentId !== undefined &&
+      status !== state.status &&
+      (status === "approved" || status === "rejected" || status === "withdrawn");
+    if (!ending) {
+      const changes = await this.store.persist(
+        request,
+        state,
+        transition,
+        actorId,
+        comment,
+        transaction,
+      );
+      await this.emit(request, events, actorId, comment, changes, transaction);
+      return;
+    }
+    const changes = await this.store.persist(
+      request,
+      state,
+      transition,
+      actorId,
+      comment,
+      transaction,
+      { writeStatus: false },
+    );
+    const sourceCollection = request.get("sourceCollection") as string;
+    const sourceKey = request.get("sourceKey") as string;
+    // The record first, as every change to an amendment does (see `openAmendment`).
+    await this.lockRecord(sourceCollection, sourceKey, transaction);
+    const amendment = await this.store.model("mhdApprovalAmendments").findOne({
+      where: { id: amendmentId, status: "open" },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!amendment) {
+      // Closed already (should not happen): the status follows the request as usual.
+      await this.store.status.write(
+        sourceCollection,
+        sourceKey,
+        (await this.store.status.fieldsOf(request.get("processId") as number, transaction))
+          .statusField,
+        status,
+        transaction,
+      );
+      await this.emit(request, events, actorId, comment, changes, transaction);
+      return;
+    }
+    const info = amendmentSummary(amendment);
+    if (status === "approved") {
+      await this.applyAmendment(amendment, actorId, transaction);
+      events = events.map((e) =>
+        e.type === "completed" ? { ...e, data: { ...e.data, amendment: info } } : e,
+      );
+    } else {
+      await this.restoreAmendment(amendment, status, actorId, comment, transaction);
+      events = events.map((e) =>
+        e.type === "completed" || e.type === "withdrawn"
+          ? { ...e, data: { ...e.data, amendment: info, restored: true } }
+          : e,
+      );
+    }
+    await this.emit(request, events, actorId, comment, changes, transaction);
+  }
+
+  private async emit(
+    request: Model,
+    events: ApprovalEvent[],
+    actorId: UserId,
+    comment: string | undefined | null,
+    changes: TaskChanges,
+    transaction: Transaction,
+  ): Promise<void> {
+    await this.effects?.emit(
+      { request, events, actorId, comment: comment ?? null, changes },
+      transaction,
+    );
+  }
+
+  // ---------------------------------------------------------------- amendments
+
+  /**
+   * Reopens an approved record for changes (the `amendApproved` capability, with a reason):
+   * stores the record and its lines as approved, lifts the approval's locks, and sets the
+   * status field to `in_amendment`. Only the latest approved request of a record can be
+   * amended, by a user who may submit with its process; that user submits the amendment.
+   */
+  async requestAmendment(
+    actor: Actor,
+    input: { requestId: number; version: number; reason: string },
+  ) {
+    requireCapability(actor, "amendApproved");
+    if (!input.reason) {
+      throw new ApprovalError("COMMENT_REQUIRED", "Enter a reason for the amendment.");
+    }
+    return this.transaction(async (transaction) => {
+      const { request, state } = await this.open(
+        actor,
+        input.requestId,
+        input.version,
+        transaction,
+      );
+      const process = processRow(
+        await this.findProcess(request.get("processId") as number, transaction, "share"),
+      );
+      if (!process.amendment || request.get("mode") !== "record") {
+        throw new ApprovalError(
+          "AMENDMENT_DISABLED",
+          "This process does not allow amending approved records.",
+        );
+      }
+      if (!process.enabled) {
+        throw new ApprovalError("PROCESS_DISABLED", "This approval process is disabled.");
+      }
+      if (state.status !== "approved") {
+        throw new ApprovalError("NOT_AMENDABLE", "Only an approved request can be amended.");
+      }
+      const sourceCollection = request.get("sourceCollection") as string;
+      const sourceKey = request.get("sourceKey") as string;
+      await this.lockRecord(sourceCollection, sourceKey, transaction);
+      if (await this.openAmendment(sourceCollection, sourceKey, transaction)) {
+        throw new ApprovalError("AMENDMENT_OPEN", "This record already has an open amendment.");
+      }
+      if (
+        (await this.currentApprovalId(sourceCollection, sourceKey, transaction)) !==
+        String(request.get("id"))
+      ) {
+        throw new ApprovalError(
+          "NOT_AMENDABLE",
+          "A later request replaced this approval. Amend the record's latest approval.",
+        );
+      }
+      if (!this.isInitiator(actor, process)) {
+        throw new ApprovalError(
+          "NOT_ELIGIBLE",
+          "You are not allowed to submit with this process, so you cannot amend its requests.",
+        );
+      }
+      if (usesMatrixInitiators(process)) {
+        await this.requireMatrixInitiator(
+          process,
+          sourceCollection,
+          await this.recordData(sourceCollection, sourceKey, transaction),
+          actor.userId,
+          true,
+          transaction,
+        );
+      }
+      const before = await readVersion(
+        this.db,
+        {
+          collectionName: sourceCollection,
+          sourceKey,
+          setting: process.amendment,
+          own: ownFields(process),
+        },
+        transaction,
+      );
+      const Amendments = this.store.model("mhdApprovalAmendments");
+      const applied = await Amendments.max("revision", {
+        where: { sourceCollection, sourceKey, status: "applied" },
+        transaction,
+      });
+      const revision = Number(applied ?? 0) + 1;
+      const amendment = await Amendments.create(
+        {
+          processId: process.id,
+          sourceCollection,
+          sourceKey,
+          baseRequestId: request.get("id"),
+          requestId: null,
+          revision,
+          status: "open",
+          reason: input.reason,
+          actorId: actor.userId,
+          before,
+        },
+        { transaction },
+      );
+      // The record can be edited now, but not deleted (see `amendmentMarker`).
+      await this.store
+        .model("mhdApprovalLocks")
+        .destroy({ where: { requestId: request.get("id") }, transaction });
+      await this.store.createLocks(
+        request.get("id") as number,
+        [{ collectionName: sourceCollection, recordKey: amendmentMarker(sourceKey) }],
+        transaction,
+      );
+      await this.store.status.write(
+        sourceCollection,
+        sourceKey,
+        process.statusField ?? null,
+        "in_amendment",
+        transaction,
+      );
+      await request.update({ version: (request.get("version") as number) + 1 }, { transaction });
+      const info = amendmentSummary(amendment);
+      await this.store.model("mhdApprovalEvents").create(
+        {
+          requestId: request.get("id"),
+          type: "amendment_started",
+          actorId: actor.userId,
+          comment: input.reason,
+          data: { amendment: info },
+        },
+        { transaction },
+      );
+      await this.emit(
+        request,
+        [{ type: "amendment_started", data: { amendment: info } }],
+        actor.userId,
+        input.reason,
+        { assigned: [], cancelled: [] },
+        transaction,
+      );
+      return { ...this.summary(request), amendment: info };
+    });
+  }
+
+  /**
+   * The user who requested an amendment drops it before it is approved: the record and its
+   * lines are set back to the approved version. Not while the amendment is in review (it
+   * is withdrawn instead, which sets the record back too). Called with the approved request.
+   */
+  async discardAmendment(actor: Actor, input: { requestId: number; version: number }) {
+    return this.transaction(async (transaction) => {
+      const { request } = await this.open(actor, input.requestId, input.version, transaction);
+      const sourceCollection = request.get("sourceCollection") as string;
+      const sourceKey = request.get("sourceKey") as string;
+      await this.lockRecord(sourceCollection, sourceKey, transaction);
+      const amendment = await this.openAmendment(sourceCollection, sourceKey, transaction, true);
+      if (!amendment || String(amendment.get("baseRequestId")) !== String(request.get("id"))) {
+        throw new ApprovalError("NOT_FOUND", "This request has no open amendment.");
+      }
+      if (amendment.get("actorId") !== actor.userId) {
+        throw new ApprovalError(
+          "FORBIDDEN",
+          "Only the user who requested the amendment can discard it.",
+        );
+      }
+      const submitted = amendment.get("requestId") as number | null;
+      if (submitted !== null) {
+        const last = await this.store
+          .model("mhdApprovalRequests")
+          .findOne({ where: { id: submitted }, attributes: ["status"], transaction });
+        if (last?.get("status") === "in_review") {
+          throw new ApprovalError(
+            "SUBMISSION_ACTIVE",
+            "The amendment is in review. Withdraw it instead.",
+          );
+        }
+      }
+      await this.restoreAmendment(amendment, "discarded", actor.userId, undefined, transaction);
+      await request.update({ version: (request.get("version") as number) + 1 }, { transaction });
+      return this.summary(request);
+    });
+  }
+
+  /**
+   * Closes an approved amendment: the amended version is kept for the comparison, the
+   * revision number is written, and the status field reads "approved" again.
+   */
+  private async applyAmendment(
+    amendment: Model,
+    actorId: UserId,
+    transaction: Transaction,
+  ): Promise<void> {
+    const sourceCollection = amendment.get("sourceCollection") as string;
+    const sourceKey = amendment.get("sourceKey") as string;
+    const process = processRow(
+      await this.findProcess(amendment.get("processId") as number, transaction),
+    );
+    const before = amendment.get("before") as StoredVersion;
+    const after = await readVersion(
+      this.db,
+      {
+        collectionName: sourceCollection,
+        sourceKey,
+        setting: { linesField: before.linesField },
+        own: ownFields(process),
+      },
+      transaction,
+    );
+    await this.store.status.writeRevision(
+      sourceCollection,
+      sourceKey,
+      process.amendment?.revisionField,
+      amendment.get("revision") as number,
+      transaction,
+    );
+    await this.store.status.write(
+      sourceCollection,
+      sourceKey,
+      process.statusField ?? null,
+      "approved",
+      transaction,
+    );
+    await this.dropAmendmentMarker(sourceCollection, sourceKey, transaction);
+    await amendment.update(
+      { status: "applied", after, closedBy: actorId, closedHow: "approved", closedAt: new Date() },
+      { transaction },
+    );
+    await this.store.model("mhdApprovalEvents").create(
+      {
+        requestId: amendment.get("baseRequestId"),
+        type: "amendment_applied",
+        actorId,
+        data: { amendment: amendmentSummary(amendment) },
+      },
+      { transaction },
+    );
+  }
+
+  /**
+   * Sets the record and its lines back to the approved version (RESTORE_FAILED when a write
+   * is refused), keeps the amended version for the comparison, restores the approval's locks
+   * and status, and records the event on the approved request.
+   */
+  private async restoreAmendment(
+    amendment: Model,
+    how: "rejected" | "withdrawn" | "discarded",
+    actorId: UserId,
+    comment: string | undefined,
+    transaction: Transaction,
+  ): Promise<void> {
+    const sourceCollection = amendment.get("sourceCollection") as string;
+    const sourceKey = amendment.get("sourceKey") as string;
+    const process = processRow(
+      await this.findProcess(amendment.get("processId") as number, transaction),
+    );
+    const before = amendment.get("before") as StoredVersion;
+    const after = await readVersion(
+      this.db,
+      {
+        collectionName: sourceCollection,
+        sourceKey,
+        setting: { linesField: before.linesField },
+        own: ownFields(process),
+      },
+      transaction,
+    );
+    await restoreVersion(this.db, sourceCollection, sourceKey, before, transaction);
+    await this.store.status.write(
+      sourceCollection,
+      sourceKey,
+      process.statusField ?? null,
+      "approved",
+      transaction,
+    );
+    await this.dropAmendmentMarker(sourceCollection, sourceKey, transaction);
+    const base = await this.store.model("mhdApprovalRequests").findOne({
+      where: { id: amendment.get("baseRequestId") },
+      transaction,
+    });
+    if (base?.get("lockAfterApproval") === true) {
+      await this.store.createLocks(
+        base.get("id") as number,
+        [{ collectionName: sourceCollection, recordKey: sourceKey }],
+        transaction,
+      );
+    }
+    await amendment.update(
+      { status: "restored", after, closedBy: actorId, closedHow: how, closedAt: new Date() },
+      { transaction },
+    );
+    const info = { ...amendmentSummary(amendment), how };
+    await this.store.model("mhdApprovalEvents").create(
+      {
+        requestId: amendment.get("baseRequestId"),
+        type: "amendment_restored",
+        actorId,
+        comment: comment ?? null,
+        data: { amendment: info },
+      },
+      { transaction },
+    );
+    if (base) {
+      await this.emit(
+        base,
+        [{ type: "amendment_restored", data: { amendment: info } }],
+        actorId,
+        comment,
+        { assigned: [], cancelled: [] },
+        transaction,
+      );
+    }
+  }
+
+  private async dropAmendmentMarker(
+    collectionName: string,
+    sourceKey: string,
+    transaction: Transaction,
+  ): Promise<void> {
+    await this.store.model("mhdApprovalLocks").destroy({
+      where: { collectionName, recordKey: amendmentMarker(sourceKey) },
+      transaction,
+    });
+  }
+
+  /** The record's open amendment, if any. Read after locking the record (`lockRecord`). */
+  private async openAmendment(
+    collectionName: string,
+    sourceKey: string,
+    transaction?: Transaction,
+    lock = false,
+  ): Promise<Model | null> {
+    return this.store.model("mhdApprovalAmendments").findOne({
+      where: { sourceCollection: collectionName, sourceKey, status: "open" },
+      ...(transaction ? { transaction } : {}),
+      ...(transaction && lock ? { lock: transaction.LOCK.UPDATE } : {}),
+    });
+  }
+
+  /**
+   * Row lock on a source record. Every change to an amendment takes it first, after the
+   * request's own row: amendments of one record are serialised with its submissions.
+   */
+  private async lockRecord(
+    collectionName: string,
+    sourceKey: string,
+    transaction: Transaction,
+  ): Promise<void> {
+    const collection = this.db.getCollection(collectionName);
+    if (!collection) return;
+    await collection.model.findOne({
+      where: { [primaryKey(collection)]: sourceKey },
+      attributes: [primaryKey(collection)],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+  }
+
+  /**
+   * The record's current approval: its latest approved (or cancelled) request. Requests after
+   * it are amendments that were rejected, withdrawn or discarded (the record was set back to
+   * it). A later approved amendment replaces it; a cancelled one leaves no current approval.
+   */
+  private async currentApprovalId(
+    collectionName: string,
+    sourceKey: string,
+    transaction?: Transaction,
+  ): Promise<string | null> {
+    const latest = await this.store.model("mhdApprovalRequests").findOne({
+      where: {
+        sourceCollection: collectionName,
+        sourceKey,
+        status: { [Op.in]: ["approved", "partially_approved", "cancelled"] },
+      },
+      attributes: ["id", "status"],
+      order: [["id", "DESC"]],
+      ...(transaction ? { transaction } : {}),
+    });
+    return latest && latest.get("status") !== "cancelled" ? String(latest.get("id")) : null;
+  }
+
+  /** The number of an amendment's request: the approved request's number and the revision. */
+  private async amendmentNumber(amendment: Model, transaction: Transaction) {
+    const base = await this.store.model("mhdApprovalRequests").findOne({
+      where: { id: amendment.get("baseRequestId") },
+      attributes: ["number"],
+      transaction,
+    });
+    const number = base?.get("number") as string | null | undefined;
+    if (!number) return null;
+    return `${number.replace(/-R\d+$/, "")}-R${amendment.get("revision") as number}`;
+  }
+
+  /**
+   * A cancellation applies to the record's current approval: its latest request, with no
+   * amendment open.
+   */
+  private async requireCurrentApproval(request: Model, transaction: Transaction): Promise<void> {
+    const sourceCollection = request.get("sourceCollection") as string;
+    const sourceKey = request.get("sourceKey") as string;
+    await this.lockRecord(sourceCollection, sourceKey, transaction);
+    if (await this.openAmendment(sourceCollection, sourceKey, transaction)) {
+      throw new ApprovalError(
+        "AMENDMENT_OPEN",
+        "This record has an open amendment. Submit or discard it before cancelling.",
+      );
+    }
+    if (
+      (await this.currentApprovalId(sourceCollection, sourceKey, transaction)) !==
+      String(request.get("id"))
+    ) {
+      throw new ApprovalError(
+        "NOT_CANCELLABLE",
+        "A later request replaced this approval. Cancel the record's latest approval.",
+      );
+    }
   }
 
   /**
@@ -937,10 +1455,28 @@ export class ApprovalService {
       where: { id: request.get("processId") },
       attributes: ["customPage", "itemsField"],
     });
+    // The record's amendments: the one this request submits, and the one open on it.
+    const amendments = await this.store.model("mhdApprovalAmendments").findAll({
+      where: { sourceCollection, sourceKey },
+      attributes: [
+        "id",
+        "revision",
+        "status",
+        "reason",
+        "actorId",
+        "baseRequestId",
+        "requestId",
+        "closedHow",
+        "closedAt",
+        "createdAt",
+      ],
+      order: [["id", "ASC"]],
+    });
     const names = await this.store.userNames([
       initiatorId,
       ...state.steps.flatMap((s) => s.reviewerIds),
       ...events.map((e) => e.get("actorId") as string).filter(Boolean),
+      ...amendments.map((a) => a.get("actorId") as string),
     ]);
     const user = (id: string | null | undefined) =>
       id ? { id, name: names.get(id) ?? `#${id}` } : null;
@@ -1005,7 +1541,217 @@ export class ApprovalService {
         createdAt: e.get("createdAt"),
       })),
       snapshot: await this.readableSnapshot(actor, request),
+      // The amendment this request submits, and the record's amendments (for links).
+      amendmentId:
+        request.get("amendmentId") === null || request.get("amendmentId") === undefined
+          ? null
+          : Number(request.get("amendmentId")),
+      amendments: amendments.map((a) => ({
+        id: Number(a.get("id")),
+        revision: a.get("revision"),
+        status: a.get("status"),
+        reason: a.get("reason"),
+        actor: user(a.get("actorId") as string),
+        baseRequestId: Number(a.get("baseRequestId")),
+        requestId:
+          a.get("requestId") === null || a.get("requestId") === undefined
+            ? null
+            : Number(a.get("requestId")),
+        closedHow: a.get("closedHow") ?? null,
+        closedAt: a.get("closedAt") ?? null,
+        createdAt: a.get("createdAt"),
+      })),
       permissions: await this.permissions(actor, request, state),
+    };
+  }
+
+  /**
+   * What an amendment changed, for a reader of its request: the request that submits it,
+   * or the approved request it reopened. Compared with the approved version: the amended
+   * version once closed, the record as it is now while open. Only fields the reader may
+   * read, and related records by their title when the reader may see them.
+   */
+  async amendmentDiff(actor: Actor, requestId: number) {
+    const request = await this.store
+      .model("mhdApprovalRequests")
+      .findOne({ where: { id: requestId } });
+    if (!request || !this.canRead(actor, request, await this.taskUsers(requestId))) {
+      throw new ApprovalError("NOT_FOUND", "Approval request not found.");
+    }
+    const sourceCollection = request.get("sourceCollection") as string;
+    const sourceKey = request.get("sourceKey") as string;
+    await requireVisibleRecord(actor, this.db, sourceCollection, sourceKey);
+    const Amendments = this.store.model("mhdApprovalAmendments");
+    const own = request.get("amendmentId");
+    const amendment =
+      own !== null && own !== undefined
+        ? await Amendments.findOne({ where: { id: own } })
+        : await Amendments.findOne({
+            where: { baseRequestId: request.get("id"), status: "open" },
+          });
+    if (!amendment) throw new ApprovalError("NOT_FOUND", "This request has no amendment.");
+    const before = amendment.get("before") as StoredVersion;
+    let after = amendment.get("after") as StoredVersion | null;
+    if (!after) {
+      const process = processRow(await this.findProcess(amendment.get("processId") as number));
+      after = await this.transaction((transaction) =>
+        readVersion(
+          this.db,
+          {
+            collectionName: sourceCollection,
+            sourceKey,
+            setting: { linesField: before.linesField },
+            own: ownFields(process),
+          },
+          transaction,
+          false,
+        ),
+      );
+    }
+    return {
+      amendment: { ...amendmentSummary(amendment), status: amendment.get("status") },
+      ...(await this.presentDiff(actor, sourceCollection, diffVersions(before, after))),
+    };
+  }
+
+  /** A diff by column, as the reader may see it: by field, related records as `{ key, title }`. */
+  private async presentDiff(actor: Actor, collectionName: string, diff: VersionDiff) {
+    type Change = { field: string; before: unknown; after: unknown };
+    // Related records to show by title; dropped when the reader may not see them.
+    const pending: Array<{ target: string; key: string; value: Data; drop: () => void }> = [];
+
+    /** Columns of a collection mapped to the fields a reader may see. */
+    const fieldsOf = (name: string) => {
+      const collection = this.db.getCollection(name);
+      const readable = readableFields(actor, name);
+      const byColumn = new Map<string, { field: string; target?: string; targetKey?: string }>();
+      if (!collection || !readable) return { byColumn, collection };
+      const shown = snapshotFields(collection, [...collection.fields.keys()]);
+      for (const f of shown) {
+        if (readable !== "all" && !readable.has(f.name)) continue;
+        const field = collection.getField(f.name);
+        if (field?.type === "belongsTo") {
+          const target = this.db.getCollection(field.target as string);
+          if (!target) continue;
+          byColumn.set(field.options.foreignKey as string, {
+            field: f.name,
+            target: target.name,
+            targetKey: (field.options.targetKey as string | undefined) ?? primaryKey(target),
+          });
+        } else if (!isAssociation(field)) {
+          byColumn.set(f.name, { field: f.name });
+        }
+      }
+      return { byColumn, collection };
+    };
+    const related = (target: string, key: unknown, drop: () => void) => {
+      if (key === null || key === undefined) return null;
+      const value: Data = { key, title: null };
+      pending.push({ target, key: String(key), value, drop });
+      return value;
+    };
+    const valuesOf = (map: ReturnType<typeof fieldsOf>["byColumn"], values: Data) => {
+      const result: Data = {};
+      for (const [column, value] of Object.entries(values)) {
+        const f = map.get(column);
+        if (!f) continue;
+        result[f.field] = f.target
+          ? related(f.target, value, () => Reflect.deleteProperty(result, f.field))
+          : value;
+      }
+      return result;
+    };
+    const changesOf = (
+      map: ReturnType<typeof fieldsOf>["byColumn"],
+      list: Array<{ column: string; before: unknown; after: unknown }>,
+    ) => {
+      const result: Change[] = [];
+      for (const c of list) {
+        const f = map.get(c.column);
+        if (!f) continue;
+        const change: Change = { field: f.field, before: c.before, after: c.after };
+        if (f.target) {
+          const drop = () => {
+            const i = result.indexOf(change);
+            if (i >= 0) result.splice(i, 1);
+          };
+          change.before = related(f.target, c.before, drop);
+          change.after = related(f.target, c.after, drop);
+        }
+        result.push(change);
+      }
+      return result;
+    };
+
+    const record = fieldsOf(collectionName);
+    const recordChanges = changesOf(record.byColumn, diff.record);
+    let lines: {
+      added: Array<{ key: string; values: Data }>;
+      removed: Array<{ key: string; values: Data }>;
+      changed: Array<{ key: string; values: Data; changes: Change[] }>;
+    } | null = null;
+    let lineFields: SnapshotField[] = [];
+    if (diff.lines) {
+      const l = fieldsOf(diff.lines.collectionName);
+      if (l.collection && readableFields(actor, diff.lines.collectionName)) {
+        const added = diff.lines.added.map((r) => ({
+          key: r.key,
+          values: valuesOf(l.byColumn, r.values),
+        }));
+        const removed = diff.lines.removed.map((r) => ({
+          key: r.key,
+          values: valuesOf(l.byColumn, r.values),
+        }));
+        const changed = diff.lines.changed.map((r) => ({
+          key: r.key,
+          values: valuesOf(l.byColumn, r.values),
+          changes: changesOf(l.byColumn, r.changes),
+        }));
+        lines = { added, removed, changed };
+        lineFields = snapshotFields(
+          l.collection,
+          [...l.byColumn.values()].map((f) => f.field),
+        );
+      }
+    }
+
+    // Titles of related records the reader may see (title field and record); others dropped.
+    const byTarget = new Map<string, Set<string>>();
+    for (const p of pending)
+      byTarget.set(p.target, (byTarget.get(p.target) ?? new Set()).add(p.key));
+    const titles = new Map<string, Map<string, unknown>>();
+    for (const [target, keys] of byTarget) {
+      const collection = this.db.getCollection(target);
+      const title = titleFieldOf(collection);
+      const map = new Map<string, unknown>();
+      titles.set(target, map);
+      if (!collection || !title || !canReadField(actor, target, title)) continue;
+      const visible = await visibleKeys(actor, this.db, target, [...keys]);
+      if (visible.size === 0) continue;
+      const pk = primaryKey(collection);
+      const rows = await collection.model.findAll({
+        where: { [pk]: [...visible] },
+        attributes: [pk, title],
+      });
+      for (const row of rows) map.set(String(row.get(pk)), row.get(title));
+    }
+    for (const p of pending) {
+      const map = titles.get(p.target);
+      if (map?.has(p.key)) p.value.title = map.get(p.key);
+      else p.drop();
+    }
+    // A line whose only changes the reader may not see is not shown as changed.
+    if (lines) lines.changed = lines.changed.filter((r) => r.changes.length > 0);
+    return {
+      record: recordChanges,
+      lines,
+      fields: {
+        record: snapshotFields(
+          record.collection,
+          [...record.byColumn.values()].map((f) => f.field),
+        ),
+        lines: lineFields,
+      },
     };
   }
 
@@ -1337,17 +2083,21 @@ export class ApprovalService {
   /** What the actor may do next — the client renders buttons from this, never its own rules. */
   private async permissions(actor: Actor, request: Model, state: EngineState) {
     const isInitiator = request.get("initiatorId") === actor.userId;
+    const sourceCollection = request.get("sourceCollection") as string;
+    const sourceKey = request.get("sourceKey") as string;
+    const open = await this.openAmendment(sourceCollection, sourceKey);
+    const latest =
+      (await this.currentApprovalId(sourceCollection, sourceKey)) === String(request.get("id"));
+    const current = state.status === "approved" && latest && !open;
     let canResubmit = false;
     if (isInitiator && ["returned", "rejected", "withdrawn"].includes(state.status)) {
       try {
         const process = await this.findProcess(request.get("processId") as number);
         const policy = submissionPolicy(
-          await this.history(
-            request.get("sourceCollection") as string,
-            request.get("sourceKey") as string,
-          ),
+          await this.history(sourceCollection, sourceKey),
           actor.userId,
           String(request.get("processId")),
+          open ? amendmentRef(open) : null,
         );
         const row = processRow(process);
         canResubmit =
@@ -1357,11 +2107,10 @@ export class ApprovalService {
           // The initiator rules as they are now (the same checks as a submission).
           this.isInitiator(actor, row);
         if (canResubmit && usesMatrixInitiators(row)) {
-          const sourceCollection = request.get("sourceCollection") as string;
           await this.requireMatrixInitiator(
             row,
             sourceCollection,
-            await this.recordData(sourceCollection, request.get("sourceKey") as string),
+            await this.recordData(sourceCollection, sourceKey),
             actor.userId,
             true,
           );
@@ -1371,13 +2120,51 @@ export class ApprovalService {
         canResubmit = false;
       }
     }
+    let canAmend = false;
+    if (current && request.get("mode") === "record" && hasCapability(actor, "amendApproved")) {
+      try {
+        const row = processRow(await this.findProcess(request.get("processId") as number));
+        canAmend = !!row.amendment && row.enabled && this.isInitiator(actor, row);
+        if (canAmend && usesMatrixInitiators(row)) {
+          await this.requireMatrixInitiator(
+            row,
+            sourceCollection,
+            await this.recordData(sourceCollection, sourceKey),
+            actor.userId,
+            true,
+          );
+        }
+      } catch (error) {
+        if (!(error instanceof ApprovalError)) throw error;
+        canAmend = false;
+      }
+    }
+    let canDiscardAmendment = false;
+    if (
+      open &&
+      String(open.get("baseRequestId")) === String(request.get("id")) &&
+      open.get("actorId") === actor.userId
+    ) {
+      const submitted = open.get("requestId") as number | null;
+      const last = submitted
+        ? await this.store
+            .model("mhdApprovalRequests")
+            .findOne({ where: { id: submitted }, attributes: ["status"] })
+        : null;
+      canDiscardAmendment = last?.get("status") !== "in_review";
+    }
     return {
       decidableItemKeys: decidableItems(state, actor.userId),
       canReturn: isReviewer(state, actor.userId),
       canWithdraw: isInitiator && state.status === "in_review",
+      // The record's current approval only: its latest request, with no amendment open.
       canCancel:
         (state.status === "approved" || state.status === "partially_approved") &&
+        latest &&
+        !open &&
         hasCapability(actor, "cancelApproved"),
+      canAmend,
+      canDiscardAmendment,
       canResubmit,
     };
   }
@@ -1613,6 +2400,7 @@ export class ApprovalService {
     const sourceKey = String(input.sourceKey);
     const history = await this.history(input.collectionName, sourceKey);
     const latest = history.at(-1);
+    const amendment = await this.openAmendment(input.collectionName, sourceKey);
     const processes = await this.store.model("mhdApprovalProcesses").findAll({
       where: { collectionName: input.collectionName, enabled: true },
       order: [["id", "ASC"]],
@@ -1643,7 +2431,12 @@ export class ApprovalService {
                 true,
               );
             }
-            submissionPolicy(history, actor.userId, String(process.id));
+            submissionPolicy(
+              history,
+              actor.userId,
+              String(process.id),
+              amendment ? amendmentRef(amendment) : null,
+            );
             return { id: process.id, title: process.title, canSubmit: true, reason: null };
           } catch (error) {
             if (!(error instanceof ApprovalError)) throw error;
@@ -1653,14 +2446,28 @@ export class ApprovalService {
       );
     }
     return {
-      latest: latest ? { id: Number(latest.id), status: latest.status } : null,
+      latest: latest
+        ? {
+            id: Number(latest.id),
+            status:
+              amendment && String(amendment.get("baseRequestId")) === latest.id
+                ? ("in_amendment" as const)
+                : latest.status,
+          }
+        : null,
       processes: results,
     };
   }
 
   /** A record's values as stored, for matching it against the approval matrix. */
-  private async recordData(collectionName: string, sourceKey: string): Promise<Data> {
-    const record = await this.db.getRepository(collectionName).findOne({ filterByTk: sourceKey });
+  private async recordData(
+    collectionName: string,
+    sourceKey: string,
+    transaction?: Transaction,
+  ): Promise<Data> {
+    const record = await this.db
+      .getRepository(collectionName)
+      .findOne({ filterByTk: sourceKey, ...(transaction ? { transaction } : {}) });
     if (!record) throw new ApprovalError("SOURCE_FORBIDDEN", "The record does not exist.");
     return record.toJSON() as Data;
   }
@@ -1675,16 +2482,42 @@ export class ApprovalService {
     if (visible.size === 0) return {};
     const rows = await this.store.model("mhdApprovalRequests").findAll({
       where: { sourceCollection: input.collectionName, sourceKey: { [Op.in]: [...visible] } },
-      attributes: ["id", "sourceKey", "status"],
+      attributes: ["id", "sourceKey", "status", "amendmentId"],
       order: [["id", "DESC"]],
     });
-    const result: Record<string, { requestId: number; status: RequestStatus }> = {};
+    const result: Record<string, { requestId: number; status: RecordFieldStatus }> = {};
+    const amendmentOf = new Map<string, unknown>();
     for (const row of rows) {
       const key = row.get("sourceKey") as string;
-      result[key] ??= {
+      if (result[key]) continue;
+      result[key] = {
         requestId: Number(row.get("id")),
         status: row.get("status") as RequestStatus,
       };
+      amendmentOf.set(key, row.get("amendmentId"));
+    }
+    // As the status field reads (see `StatusWriter.amendmentStates`): an open amendment not
+    // submitted yet, or a rejected or withdrawn one that set the record back.
+    const amendments = await this.store.model("mhdApprovalAmendments").findAll({
+      where: {
+        sourceCollection: input.collectionName,
+        sourceKey: { [Op.in]: Object.keys(result) },
+        status: { [Op.in]: ["open", "restored"] },
+      },
+      attributes: ["id", "sourceKey", "status", "baseRequestId"],
+    });
+    for (const a of amendments) {
+      const key = a.get("sourceKey") as string;
+      const latest = result[key];
+      if (!latest) continue;
+      if (a.get("status") === "open" && Number(a.get("baseRequestId")) === latest.requestId) {
+        latest.status = "in_amendment";
+      } else if (
+        a.get("status") === "restored" &&
+        String(a.get("id")) === String(amendmentOf.get(key))
+      ) {
+        latest.status = "approved";
+      }
     }
     return result;
   }
@@ -1704,4 +2537,30 @@ function isInitiatorRow(
   if (!m.participationField || m.initiatorValue === undefined) return false;
   const value = row[column(m.participationField)];
   return value !== null && value !== undefined && String(value) === String(m.initiatorValue);
+}
+
+/** The fields the plugin writes itself on the record: never stored or set back by an amendment. */
+function ownFields(process: ProcessRow): Set<string> {
+  return new Set(
+    [process.statusField, process.amendment?.revisionField].filter((f): f is string => !!f),
+  );
+}
+
+/** An amendment as the submission policy sees it. */
+function amendmentRef(amendment: Model) {
+  return {
+    id: String(amendment.get("id")),
+    actorId: amendment.get("actorId") as string,
+    baseRequestId: String(amendment.get("baseRequestId")),
+  };
+}
+
+/** An amendment as events and workflows see it. */
+function amendmentSummary(amendment: Model) {
+  return {
+    id: Number(amendment.get("id")),
+    revision: amendment.get("revision") as number,
+    baseRequestId: Number(amendment.get("baseRequestId")),
+    reason: amendment.get("reason") as string,
+  };
 }

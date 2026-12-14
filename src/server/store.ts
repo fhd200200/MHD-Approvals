@@ -99,7 +99,11 @@ export class ApprovalStore {
     };
   }
 
-  /** Writes the difference between `before` and the transition's resulting state. */
+  /**
+   * Writes the difference between `before` and the transition's resulting state.
+   * `writeStatus: false` leaves the record's status field to the caller (an amendment that
+   * ends writes its own value, after restoring or numbering the record).
+   */
   async persist(
     request: Model,
     before: EngineState,
@@ -107,6 +111,7 @@ export class ApprovalStore {
     actorId: UserId,
     comment: string | undefined,
     transaction: Transaction,
+    options: { writeStatus?: boolean } = {},
   ): Promise<TaskChanges> {
     const after = transition.state;
     const requestId = request.get("id") as number;
@@ -159,7 +164,7 @@ export class ApprovalStore {
       { transaction },
     );
     const fields = await this.status.fieldsOf(request.get("processId") as number, transaction);
-    if (after.status !== before.status) {
+    if (after.status !== before.status && options.writeStatus !== false) {
       await this.status.write(
         request.get("sourceCollection") as string,
         request.get("sourceKey") as string,

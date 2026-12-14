@@ -28,10 +28,11 @@ function can(actor: Actor, resource: string, action: string) {
 }
 
 /**
- * The plugin's capabilities, each granted by a snippet: configure, listAll, and
- * cancelApproved (cancel approved requests). They are actions no role is given otherwise.
+ * The plugin's capabilities, each granted by a snippet: configure, listAll, cancelApproved
+ * (cancel approved requests) and amendApproved (reopen approved records for changes). They
+ * are actions no role is given otherwise.
  */
-export type Capability = "configure" | "listAll" | "cancelApproved";
+export type Capability = "configure" | "listAll" | "cancelApproved" | "amendApproved";
 
 /** True when the actor's roles grant one of the plugin's snippets. */
 export function hasCapability(actor: Actor, capability: Capability): boolean {

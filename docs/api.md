@@ -22,24 +22,27 @@ Every action requires a signed-in user. Input is validated strictly: unknown key
 
 ## Participant actions
 
-| Action        | Values                                                                                                                                 | Result                                                                       |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `submit`      | `processId`, `sourceKey`, `comment?`                                                                                                   | `{ id, status, version }`                                                    |
-| `decide`      | `requestId`, `version`, `decision` (`approve`/`reject`), `itemKeys?`, `comment?`                                                       | `{ id, status, version }`                                                    |
-| `return`      | `requestId`, `version`, `comment`                                                                                                      | `{ id, status, version }`                                                    |
-| `withdraw`    | `requestId`, `version`, `comment?`                                                                                                     | `{ id, status, version }`                                                    |
-| `cancel`      | `requestId`, `version`, `reason` (requires the **pm.mhd-approvals.cancel** snippet; see [Cancelling](#cancelling-an-approved-request)) | `{ id, status, version }`                                                    |
-| `get`         | `requestId`                                                                                                                            | Full request: steps, items, decisions, events, snapshot, `permissions`       |
-| `list`        | `view` (`pending`/`mine`/`involved`/`all`), `status?[]`, `processId?`, `search?`, `submittedFrom?`, `submittedTo?`, `page`, `pageSize` | NocoBase list: `data` rows and `meta.count`                                  |
-| `eligibility` | `collectionName`, `sourceKey`                                                                                                          | Latest request and, per enabled process, `canSubmit` and `reason`            |
-| `statuses`    | `collectionName`, `sourceKeys[]` (≤ 200)                                                                                               | `{ [sourceKey]: { requestId, status } }`, only for records the user can view |
+| Action             | Values                                                                                                                                 | Result                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `submit`           | `processId`, `sourceKey`, `comment?`                                                                                                   | `{ id, status, version }`                                                    |
+| `decide`           | `requestId`, `version`, `decision` (`approve`/`reject`), `itemKeys?`, `comment?`                                                       | `{ id, status, version }`                                                    |
+| `return`           | `requestId`, `version`, `comment`                                                                                                      | `{ id, status, version }`                                                    |
+| `withdraw`         | `requestId`, `version`, `comment?`                                                                                                     | `{ id, status, version }`                                                    |
+| `cancel`           | `requestId`, `version`, `reason` (requires the **pm.mhd-approvals.cancel** snippet; see [Cancelling](#cancelling-an-approved-request)) | `{ id, status, version }`                                                    |
+| `requestAmendment` | `requestId`, `version`, `reason` (requires the **pm.mhd-approvals.amend** snippet; see [Amending](#amending-an-approved-record))       | `{ id, status, version, amendment }`                                         |
+| `discardAmendment` | `requestId` (the approved request), `version`                                                                                          | `{ id, status, version }`                                                    |
+| `amendmentDiff`    | `requestId` (the approved request or the amendment's request)                                                                          | `{ amendment, record, lines, fields }`                                       |
+| `get`              | `requestId`                                                                                                                            | Full request: steps, items, decisions, events, snapshot, `permissions`       |
+| `list`             | `view` (`pending`/`mine`/`involved`/`all`), `status?[]`, `processId?`, `search?`, `submittedFrom?`, `submittedTo?`, `page`, `pageSize` | NocoBase list: `data` rows and `meta.count`                                  |
+| `eligibility`      | `collectionName`, `sourceKey`                                                                                                          | Latest request and, per enabled process, `canSubmit` and `reason`            |
+| `statuses`         | `collectionName`, `sourceKeys[]` (≤ 200)                                                                                               | `{ [sourceKey]: { requestId, status } }`, only for records the user can view |
 
 Rules:
 
 - `decide` with `reject` and `return` require a comment.
 - Line-item requests require `itemKeys`; whole-record requests take none.
 - `version` must equal the request's current version. Any change increments it, so a double click or an outdated screen gets `STALE_REQUEST` (409).
-- `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canCancel, canResubmit }`. Clients show actions from this and never re-implement the rules.
+- `get` returns `permissions: { decidableItemKeys, canReturn, canWithdraw, canCancel, canResubmit, canAmend, canDiscardAmendment }`. Clients show actions from this and never re-implement the rules.
 - `get` returns `snapshot: { record, items: [{ key, values }], fields: { record, items } }` — the values captured at submission, limited to the fields and items the reader may view now. A related record (belongs to / has one, when its collection has a title field) is captured as `{ key, title }` and kept only when the reader may read that title field and that related record (its collection's data scope). `fields` lists the values worth showing, in the collection's order: `{ name, title, interface, type, enum? }` for business fields only (no primary key, foreign keys, timestamps, created/updated by or sort fields; the items' link back to the record is left out). `title` is the field's configured title, which may be an i18n template such as `{{t("Name")}}`.
 - `get` returns each step's `reviewers` as `{ id, name, task, tier? }`: `task` is `pending`, `waiting` (a later turn of a `sequence` step), `done`, `cancelled` or `null`; `tier` is the reviewer's turn in a `sequence` step (from 0).
 - `get` returns `itemsField`, the process's line items association (mode `items`; otherwise `null`).
@@ -67,6 +70,8 @@ Require the **pm.mhd-approvals.configure** snippet.
 The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and reading any request whose source record the user can view.
 
 The **pm.mhd-approvals.cancel** snippet enables `cancel`, and reading any request whose source record the user can view (to cancel it).
+
+The **pm.mhd-approvals.amend** snippet enables `requestAmendment`, and reading any request whose source record the user can view (to amend it).
 
 ## Process definition
 
@@ -182,10 +187,34 @@ Notifications and workflow events are written to an internal outbox **in the sam
 - The status field, notifications and the `cancelled` workflow event follow in the same transaction, as for any change.
 - With the process's `cancelGuard`, records of that collection whose field points to the record are counted, in the same transaction and without the user's permissions; with any, the cancellation is refused with `CANCEL_BLOCKED` (409), whose message and `details` give only the count and the collection name. A guard that no longer fits the database (collection or field deleted) refuses with `INVALID_PROCESS`. A receipt created at the same moment as the cancellation is not seen by it.
 
+## Amending an approved record
+
+A process with `amendment` (record mode only, else `INVALID_PROCESS`) lets its initiators change an approved record and send the change for approval again:
+
+```json
+"amendment": { "linesField": "lines", "revisionField": "rev" }
+```
+
+- `linesField` (optional): a has-many field of the record pointing to another business collection (its lines). Its rows are saved and restored with the record.
+- `revisionField` (optional): an integer field of the record that the plugin sets to the revision number when an amendment is approved. It cannot be a key, unique, required, sensitive or used by the process, and it is protected like the status field (`STATUS_FIELD_PROTECTED`).
+- `{}` turns amendments on with neither.
+
+Flow:
+
+1. `requestAmendment` on the record's current approval (A): requires the snippet, a reason (`COMMENT_REQUIRED`), the process enabled, and the user allowed to submit with the process. A must be `approved` and the record's latest approval (`NOT_AMENDABLE`, 409), the process must allow amendments (`AMENDMENT_DISABLED`, 409), and the record must have no open amendment (`AMENDMENT_OPEN`, 409). The plugin saves the record's raw values and lines (`before`), releases A's record locks, and blocks deleting the record until the amendment ends. A stays `approved`; the status field becomes `in_amendment`; A's timeline gets `amendment_started`.
+2. The user edits the record, then `submit`s it: the new request (B) has `previousRequestId` = A and `amendmentId`, and its number is A's number with `-R<revision>` (`PO-001-R1`, then `PO-001-R2`). Only the user who opened the amendment may submit it, with the same process.
+3. B approved: the amendment is `applied`, the revision field is set, the record's values are saved as `after`, and A's timeline gets `amendment_applied`.
+4. B rejected or withdrawn, or `discardAmendment` before B is submitted (or while B is returned): the record and its lines are set back to `before` (lines added since are deleted, removed ones created again with their keys), the status field returns to `approved`, the record is locked again if the process locks after approval, and A's timeline gets `amendment_restored` (`data.amendment.how`: `rejected`, `withdrawn` or `discarded`). If the restore fails (for example a line can no longer be created), the whole decision is refused with `RESTORE_FAILED` (409) and nothing changes. `discardAmendment` is for the user who opened the amendment (`FORBIDDEN`); while B is in review it gives `SUBMISSION_ACTIVE` (withdraw B instead).
+5. `cancel` of A is refused while an amendment is open (`AMENDMENT_OPEN`), and of an approval that a later one replaced (`NOT_CANCELLABLE`).
+
+`get` returns `amendmentId` and `amendments` (every amendment of the record: `id`, `revision`, `status` `open`/`applied`/`restored`, `reason`, `actorId`, `baseRequestId`, `requestId`, `closedHow`, `closedAt`, `createdAt`).
+
+`amendmentDiff` compares `before` with `after` (or with the record now, while the amendment is open): `record` and each changed line's `changes` are `[{ field, before, after }]`; `lines` is `{ added, removed, changed }` (`[{ key, values }]`) or `null`; `fields` lists the record's and lines' fields as in `snapshot`. Only fields the reader may view are shown, and related records as `{ key, title }` under the same rule as the snapshot.
+
 ## Approval status field
 
 - `statusField` (process definition, optional): a single line text or select field of the process's collection. It cannot be the title field, a required (non-nullable) field, a key or unique field, or a field the process reads (reviewer field, condition, matrix match).
-- The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`, `cancelled`) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
+- The plugin sets it to the record's latest request status (`in_review`, `approved`, `partially_approved`, `rejected`, `returned`, `withdrawn`, `cancelled`, and `in_amendment` while an approved record is being amended) in the transaction of the submission or decision that changes it, through the repository: "after record updated" workflows run, `updatedAt` and `updatedBy` do not change. The write passes the record lock and may change that field only. A field that no longer exists is skipped with a warning in the log.
 - Any other write through NocoBase that changes a status field is refused with `STATUS_FIELD_PROTECTED` (403): updates, bulk updates, upserts and bulk creates with `updateOnDuplicate`. Each is compared with the rows it writes: sending the value a row already has is not a change (for example an import that sends whole rows). A new record created by `create` or a plain `bulkCreate` has its value removed; an upsert or `updateOnDuplicate` that would insert a record with a status is refused.
 - `backfillStatus` (configure capability): for every record that has requests of the processes writing this field, sets the field to its latest request status. Records without requests are left as they are. It goes through the records 500 at a time, so memory stays bounded whatever the size of the history, and writes without hooks (no workflow runs). Each batch locks its records and reads their latest status, so a decision made during the backfill is never overwritten. The same action fills the item status field (below). Result: `{ updated, records, items }`: `updated` counts records, `items` items.
 
@@ -204,10 +233,10 @@ With the **Workflow** plugin enabled, the plugin adds:
 
 Runs after an approval event is committed. Config:
 
-| Key          | Meaning                                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `processIds` | Process ids to listen to; empty or missing = all processes.                                                               |
-| `events`     | Any of `submitted`, `resubmitted`, `decided`, `advanced`, `returned`, `withdrawn`, `completed`, `cancelled`; empty = all. |
+| Key          | Meaning                                                                                                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `processIds` | Process ids to listen to; empty or missing = all processes.                                                                                                          |
+| `events`     | Any of `submitted`, `resubmitted`, `decided`, `advanced`, `returned`, `withdrawn`, `completed`, `cancelled`, `amendment_started`, `amendment_restored`; empty = all. |
 
 Trigger context (`{{$context.*}}`):
 
@@ -235,7 +264,7 @@ Trigger context (`{{$context.*}}`):
 }
 ```
 
-`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`; `cancelled` → `{ previousStatus }` (the reason is `comment`). In a request's own `events` (`get`), a submission made by the workflow node has `data.via: "workflow"`, and the timeline says "Submitted by a workflow". To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
+`data` per event: `decided` → `{ stepIndex, decision, itemKeys }`; `advanced` → `{ fromStep, toStep }`; `completed` → `{ status }`; `returned` → `{ stepIndex }`; `resubmitted` → `{ previousRequestId }`; `cancelled` → `{ previousStatus }` (the reason is `comment`); `amendment_started` and `amendment_restored` (on the approved request) → `{ amendment: { id, revision, baseRequestId, reason, how? } }`. On an amendment's request, `submitted`/`resubmitted` and `completed` also carry `amendment`, and `completed` and `withdrawn` carry `restored: true` when the record was set back. In a request's own `events` (`get`), a submission made by the workflow node has `data.via: "workflow"`, and the timeline says "Submitted by a workflow". To use the record's values, add a Query node on `request.sourceCollection` with `request.sourceKey`.
 
 ### Node: Submit for approval (`mhd-approval-submit`)
 

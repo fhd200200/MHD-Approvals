@@ -21,6 +21,9 @@ import {
   submitInput,
   transitionInput,
   cancelInput,
+  amendInput,
+  discardAmendmentInput,
+  amendmentDiffInput,
 } from "./validation";
 import {
   ApprovalEventTrigger,
@@ -39,6 +42,9 @@ const PARTICIPANT_ACTIONS = [
   "return",
   "withdraw",
   "cancel",
+  "requestAmendment",
+  "discardAmendment",
+  "amendmentDiff",
   "get",
   "list",
   "eligibility",
@@ -149,6 +155,9 @@ export default class MhdApprovalsServer extends Plugin {
         return: run((a, v) => s.returnToInitiator(a, parse(transitionInput, v))),
         withdraw: run((a, v) => s.withdraw(a, parse(transitionInput, v))),
         cancel: run((a, v) => s.cancel(a, parse(cancelInput, v))),
+        requestAmendment: run((a, v) => s.requestAmendment(a, parse(amendInput, v))),
+        discardAmendment: run((a, v) => s.discardAmendment(a, parse(discardAmendmentInput, v))),
+        amendmentDiff: run((a, v) => s.amendmentDiff(a, parse(amendmentDiffInput, v).requestId)),
         get: run((a, v) => s.get(a, parse(getInput, v).requestId)),
         list: run((a, v) => s.list(a, parse(listInput, v))),
         eligibility: run((a, v) => s.eligibility(a, parse(eligibilityInput, v))),
@@ -181,6 +190,10 @@ export default class MhdApprovalsServer extends Plugin {
     this.app.acl.registerSnippet({
       name: "pm.mhd-approvals.cancel",
       actions: [`${RESOURCE}:cancelApproved`],
+    });
+    this.app.acl.registerSnippet({
+      name: "pm.mhd-approvals.amend",
+      actions: [`${RESOURCE}:amendApproved`],
     });
 
     this.app.on("afterStart", () => {

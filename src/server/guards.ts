@@ -45,6 +45,14 @@ export function parentMarker(foreignKey: string, parentValue: unknown): string {
 }
 
 /**
+ * Lock-table key that marks "this record has an open amendment": it may be edited (that is
+ * what the amendment is for) but not deleted, so that it can still be submitted or set back.
+ */
+export function amendmentMarker(recordKey: string): string {
+  return `~${recordKey}`;
+}
+
+/**
  * Blocks writes, through NocoBase, to records and items locked by an approval request.
  *
  * Only collections used by a process (as records or items) can hold locks, so writes to
@@ -86,7 +94,7 @@ export class LockGuards {
       ],
       [
         "beforeDestroy",
-        (instance: Model, options: WriteOptions) => this.checkInstance(instance, options),
+        (instance: Model, options: WriteOptions) => this.checkInstance(instance, options, true),
       ],
       [
         "beforeBulkCreate",
@@ -94,7 +102,7 @@ export class LockGuards {
       ],
       ["beforeBulkUpdate", (options: WriteOptions) => this.checkBulk(options)],
       ["beforeUpsert", (values: Data, options: WriteOptions) => this.checkUpsert(values, options)],
-      ["beforeBulkDestroy", (options: WriteOptions) => this.checkBulk(options)],
+      ["beforeBulkDestroy", (options: WriteOptions) => this.checkBulk(options, true)],
     ] as Array<[string, Listener]>;
   }
 
@@ -307,11 +315,15 @@ export class LockGuards {
     );
   }
 
-  private async checkInstance(instance: Model, options: WriteOptions): Promise<void> {
+  private async checkInstance(
+    instance: Model,
+    options: WriteOptions,
+    destroying = false,
+  ): Promise<void> {
     const name = this.nameOf(instance);
     if (await this.watched(name, options.transaction)) {
-      if (await this.checkStatusFields(name, [instance], options)) return;
-      await this.check(name, [instance], options.transaction);
+      if (!destroying && (await this.checkStatusFields(name, [instance], options))) return;
+      await this.check(name, [instance], options.transaction, false, destroying);
     }
   }
 
@@ -330,7 +342,7 @@ export class LockGuards {
     await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
   }
 
-  private async checkBulk(options: WriteOptions): Promise<void> {
+  private async checkBulk(options: WriteOptions, destroying = false): Promise<void> {
     const name = options.model?.name;
     if (!name || !options.model || !(await this.watched(name, options.transaction))) return;
     const attributes = options.attributes ?? {};
@@ -349,7 +361,7 @@ export class LockGuards {
         throw protectedError(field);
       }
     }
-    await this.check(name, rows, options.transaction);
+    await this.check(name, rows, options.transaction, false, destroying);
     // An update can also move items to another (possibly locked) parent.
     if (options.attributes) {
       for (const row of rows) row.set(options.attributes);
@@ -465,6 +477,7 @@ export class LockGuards {
     instances: Model[],
     transaction?: Transaction,
     mayExist = false,
+    destroying = false,
   ): Promise<void> {
     await this.requireTransaction(name, transaction);
     const pk = this.db.getCollection(name).model.primaryKeyAttribute;
@@ -513,7 +526,18 @@ export class LockGuards {
       }
     }
 
-    const locked = await this.store.lockedKeys(name, [...keys, ...markers], transaction);
+    const amendments = destroying ? [...keys].map(amendmentMarker) : [];
+    const locked = await this.store.lockedKeys(
+      name,
+      [...keys, ...markers, ...amendments],
+      transaction,
+    );
+    if (amendments.some((marker) => locked.has(marker))) {
+      throw new ApprovalError(
+        "AMENDMENT_OPEN",
+        "This record has an open amendment and cannot be deleted. Submit or discard the amendment first.",
+      );
+    }
     if (locked.size > 0) throw lockedError(locked);
   }
 }

@@ -2,9 +2,9 @@ import { Tag } from "antd";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NS } from "../locale";
-import { STATUS_COLOR } from "../review/logic";
+import { RECORD_STATUS_COLOR } from "../review/logic";
 import { CHANGED_EVENT } from "../review/useRecordRequest";
-import { STATUS_TEXT } from "../submit/options";
+import { RECORD_STATUS_TEXT } from "../submit/options";
 import type { StatusBatcher, StatusEntry } from "./batcher";
 
 /** A record's latest approval status as a tag (empty when it was never submitted). */
@@ -38,8 +38,8 @@ export function StatusCell({
 
   if (!entry) return null;
   return (
-    <Tag color={STATUS_COLOR[entry.status]} data-testid="mhd-status-tag">
-      {t(STATUS_TEXT[entry.status])}
+    <Tag color={RECORD_STATUS_COLOR[entry.status]} data-testid="mhd-status-tag">
+      {t(RECORD_STATUS_TEXT[entry.status])}
     </Tag>
   );
 }

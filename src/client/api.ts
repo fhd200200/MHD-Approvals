@@ -38,8 +38,16 @@ export interface ProcessRow {
   itemStatusField?: string | null;
   /** Cancelling an approved request is refused while records of this collection point to it. */
   cancelGuard?: CancelGuard | null;
+  /** Approved records may be amended and sent for approval again (record mode). */
+  amendment?: AmendmentSetting | null;
   enabled: boolean;
   revision: number;
+}
+
+/** Amending approved records: the lines saved with the record, and the revision number field. */
+export interface AmendmentSetting {
+  linesField?: string;
+  revisionField?: string;
 }
 
 /** A many-to-one field of another collection that points to the process's records. */
@@ -91,7 +99,9 @@ export type ProcessInput = Omit<
   | "statusField"
   | "itemStatusField"
   | "cancelGuard"
+  | "amendment"
 > & {
+  amendment?: AmendmentSetting;
   numberFormat?: string;
   statusField?: string;
   itemStatusField?: string;
@@ -128,8 +138,11 @@ export type RequestStatus =
   | "withdrawn"
   | "cancelled";
 
+/** A record's approval state: its latest request's status, or "in_amendment". */
+export type RecordStatus = RequestStatus | "in_amendment";
+
 export interface Eligibility {
-  latest: { id: number; status: RequestStatus } | null;
+  latest: { id: number; status: RecordStatus } | null;
   processes: Array<{ id: number; title: string; canSubmit: boolean; reason: string | null }>;
 }
 
@@ -147,7 +160,10 @@ export interface RequestEvent {
     | "returned"
     | "withdrawn"
     | "completed"
-    | "cancelled";
+    | "cancelled"
+    | "amendment_started"
+    | "amendment_applied"
+    | "amendment_restored";
   actor: UserRef | null;
   stepIndex: number | null;
   comment: string | null;
@@ -204,7 +220,62 @@ export interface RequestDetail {
     /** The reader may cancel this approved request (the cancel permission). */
     canCancel: boolean;
     canResubmit: boolean;
+    /** The reader may request an amendment of this approved request. */
+    canAmend?: boolean;
+    /** The reader may discard the open amendment of this approved request. */
+    canDiscardAmendment?: boolean;
   };
+  /** The amendment this request submits (an amendment's request), or null. */
+  amendmentId?: number | null;
+  /** Every amendment of the record, oldest first. */
+  amendments?: AmendmentRow[];
+}
+
+export type AmendmentStatus = "open" | "applied" | "restored";
+
+export interface AmendmentRow {
+  id: number;
+  revision: number;
+  status: AmendmentStatus;
+  reason: string;
+  actor: UserRef | null;
+  /** The approved request being amended. */
+  baseRequestId: number;
+  /** The amendment's request, once submitted. */
+  requestId: number | null;
+  closedHow: "approved" | "rejected" | "withdrawn" | "discarded" | null;
+  closedAt: string | null;
+  createdAt: string;
+}
+
+/** One field's change: values as in the snapshot (a related record is `{ key, title }`). */
+export interface FieldChange {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface DiffLine {
+  key: string;
+  values: Record<string, unknown>;
+}
+
+/** `amendmentDiff`: what an amendment changed, limited to what the reader may view. */
+export interface AmendmentDiff {
+  amendment: {
+    id: number;
+    revision: number;
+    baseRequestId: number;
+    reason: string;
+    status: AmendmentStatus;
+  };
+  record: FieldChange[];
+  lines: {
+    added: DiffLine[];
+    removed: DiffLine[];
+    changed: Array<DiffLine & { changes: FieldChange[] }>;
+  } | null;
+  fields: { record: SnapshotField[]; lines: SnapshotField[] };
 }
 
 export type ListView = "pending" | "mine" | "involved" | "all";
@@ -359,10 +430,10 @@ export class ApprovalsApi {
   eligibility = (collectionName: string, sourceKey: string | number) =>
     this.call<Eligibility>("eligibility", { collectionName, sourceKey });
   statuses = (collectionName: string, sourceKeys: Array<string | number>) =>
-    this.call<Record<string, { requestId: number; status: RequestStatus } | undefined>>(
-      "statuses",
-      { collectionName, sourceKeys },
-    );
+    this.call<Record<string, { requestId: number; status: RecordStatus } | undefined>>("statuses", {
+      collectionName,
+      sourceKeys,
+    });
   list = (query: ListQuery) =>
     this.callList<RequestRow>("list", {
       view: query.view,
@@ -395,6 +466,11 @@ export class ApprovalsApi {
     this.call<ActionResult>("withdraw", { requestId, version, ...(comment ? { comment } : {}) });
   cancel = (requestId: number, version: number, reason: string) =>
     this.call<ActionResult>("cancel", { requestId, version, reason });
+  requestAmendment = (requestId: number, version: number, reason: string) =>
+    this.call<ActionResult>("requestAmendment", { requestId, version, reason });
+  discardAmendment = (requestId: number, version: number) =>
+    this.call<ActionResult>("discardAmendment", { requestId, version });
+  amendmentDiff = (requestId: number) => this.call<AmendmentDiff>("amendmentDiff", { requestId });
   submit = (processId: number, sourceKey: string | number, comment?: string) =>
     this.call<{ id: number; status: RequestStatus; version: number }>(
       "submit",

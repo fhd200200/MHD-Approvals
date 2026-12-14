@@ -8,6 +8,7 @@ The plugin does not create pages by itself. You add its blocks and buttons to yo
 | -------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Column **Approval status**                               | Records table                   | The status of the latest request of each record (In review, Approved, …).                                  |
 | Button **Submit for approval**                           | Table rows or a details block   | Sends the record for approval.                                                                             |
+| Button **Request amendment**                             | Table rows or a details block   | Opens an approved record for changes ([details](06-user-guide.md#amend-an-approved-record)).               |
 | Block **Approval actions**                               | Record popup                    | The request status, the step, the roles, and the Approve / Reject / Return for changes / Withdraw buttons. |
 | Block **Approval timeline**                              | Record popup                    | The whole history of the request: who did what, when, and their comment.                                   |
 | Column **Item status**                                   | Items table in the record popup | The status of each item in the request.                                                                    |

@@ -11,6 +11,7 @@ import {
   ItemStatusColumnModel,
   ApproveSelectedActionModel,
   RejectSelectedActionModel,
+  RequestAmendmentActionModel,
   SubmitForApprovalActionModel,
 } from "../client/models";
 import { REQUEST_ROUTE } from "../client/requests/paths";
@@ -31,6 +32,7 @@ export default class MhdApprovalsClientV2 extends Plugin {
       ApproveSelectedActionModel,
       RejectSelectedActionModel,
       SubmitForApprovalActionModel,
+      RequestAmendmentActionModel,
     });
     // Request page; server notifications link here.
     this.router.add("admin.mhd-approvals-request", {

@@ -7,6 +7,7 @@ import {
   emptyStep,
   fieldChoices,
   isComparable,
+  ITEM_STATUS_VALUES,
   missingStatusChoices,
   operatorsFor,
   statusFieldDefinition,
@@ -370,7 +371,13 @@ describe("approval status field in the form", () => {
       "returned",
       "withdrawn",
       "cancelled",
+      "in_amendment",
     ]);
+    // A process that does not allow amendments never writes "in_amendment".
+    expect(missingStatusChoices(select, STATUS_VALUES, ["in_amendment"])).not.toContain(
+      "in_amendment",
+    );
+    expect(ITEM_STATUS_VALUES).not.toContain("in_amendment");
     expect(missingStatusChoices(field("note", "string"))).toEqual([]);
     expect(missingStatusChoices(undefined)).toEqual([]);
   });
@@ -416,5 +423,47 @@ describe("cancel guard in the form", () => {
     const row = { ...input, id: 1, revision: 1 } as unknown as ProcessRow;
     expect(toFormValues(row).cancelGuard).toBe("receipts.order");
     expect(toFormValues({ ...row, cancelGuard: null }).cancelGuard).toBeUndefined();
+  });
+});
+
+describe("amendments in the form", () => {
+  const record: ProcessRow = { ...row, mode: "record", itemsField: null };
+
+  it("reads and sends the setting", () => {
+    const values = toFormValues({
+      ...record,
+      amendment: { linesField: "lines", revisionField: "rev" },
+    });
+    expect(values).toMatchObject({
+      amendment: true,
+      amendmentLinesField: "lines",
+      revisionField: "rev",
+    });
+    expect(toProcessInput(values, fields).amendment).toEqual({
+      linesField: "lines",
+      revisionField: "rev",
+    });
+  });
+
+  it("sends an empty setting when only turned on, and none when off", () => {
+    const values = toFormValues(record);
+    expect(values.amendment).toBe(false);
+    expect("amendment" in toProcessInput(values, fields)).toBe(false);
+    expect(toProcessInput({ ...values, amendment: true }, fields).amendment).toEqual({});
+  });
+
+  it("is never sent for a line items process", () => {
+    const values = { ...toFormValues(row), amendment: true, revisionField: "rev" };
+    expect("amendment" in toProcessInput(values, fields)).toBe(false);
+  });
+
+  it("offers integer fields for the revision number", () => {
+    const choices = fieldChoices([
+      field("rev", "integer"),
+      field("big", "bigInt"),
+      { ...field("id", "bigInt"), interface: "id" },
+      field("total", "double"),
+    ]);
+    expect(choices.revisionFields.map((f) => f.name)).toEqual(["rev", "big"]);
   });
 });

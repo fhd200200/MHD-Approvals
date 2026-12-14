@@ -22,9 +22,9 @@ import type {
   Metadata,
   MetadataField,
   ProcessRow,
-  RequestStatus,
+  RecordStatus,
 } from "../api";
-import { STATUS_TEXT } from "../submit/options";
+import { RECORD_STATUS_TEXT } from "../submit/options";
 import { NS } from "../locale";
 import { formatNumber, numberFormatError } from "../../shared/numbering";
 import {
@@ -136,6 +136,8 @@ export function ProcessEditor({
     list.map((f) => ({ value: f.name, label: `${f.title} (${f.name})` }));
   const userOptions = metadata.users.map((u) => ({ value: u.id, label: u.name }));
   const useMatrix = !!Form.useWatch("useMatrix", form);
+  const amendment = !!Form.useWatch("amendment", form);
+  const statusField = Form.useWatch("statusField", form) as string | undefined;
   const matrixCollection = Form.useWatch(["matrix", "collectionName"], form) as string | undefined;
   const matrixFields = metadata.collections.find((c) => c.name === matrixCollection)?.fields ?? [];
   const required = [{ required: true, message: t("Required.") }];
@@ -235,6 +237,30 @@ export function ProcessEditor({
               : t("None")}
           </Descriptions.Item>
         )}
+        {v.mode === "record" && (
+          <Descriptions.Item label={t("Allow amending approved records")}>
+            {v.amendment
+              ? [
+                  t("Yes"),
+                  ...(v.amendmentLinesField
+                    ? [
+                        `${t("Lines saved with the record")}: ${
+                          fields.find((f) => f.name === v.amendmentLinesField)?.title ??
+                          v.amendmentLinesField
+                        }`,
+                      ]
+                    : []),
+                  ...(v.revisionField
+                    ? [
+                        `${t("Revision number field")}: ${
+                          fields.find((f) => f.name === v.revisionField)?.title ?? v.revisionField
+                        }`,
+                      ]
+                    : []),
+                ].join(" — ")
+              : t("No")}
+          </Descriptions.Item>
+        )}
         <Descriptions.Item label={t("Block cancelling while records exist in")}>
           {v.cancelGuard
             ? (cancelGuardChoices(metadata.collections, v.collectionName).find(
@@ -313,6 +339,8 @@ export function ProcessEditor({
                   statusField: undefined,
                   itemStatusField: undefined,
                   cancelGuard: undefined,
+                  amendmentLinesField: undefined,
+                  revisionField: undefined,
                 })
               }
             />
@@ -323,7 +351,14 @@ export function ProcessEditor({
             extra={t("Decide on the whole record, or on each line item separately.")}
           >
             <Radio.Group
-              onChange={() => form.setFieldsValue({ itemStatusField: undefined })}
+              onChange={() =>
+                form.setFieldsValue({
+                  itemStatusField: undefined,
+                  amendment: false,
+                  amendmentLinesField: undefined,
+                  revisionField: undefined,
+                })
+              }
               options={[
                 { value: "record", label: t("Whole record") },
                 { value: "items", label: t("Line items") },
@@ -508,6 +543,7 @@ export function ProcessEditor({
           </Form.Item>
           <StatusFieldSetting
             kind={RECORD_STATUS}
+            unused={amendment ? [] : ["in_amendment"]}
             api={api}
             process={process}
             collectionName={collectionName}
@@ -543,6 +579,58 @@ export function ProcessEditor({
               data-testid="mhd-cancel-guard"
             />
           </Form.Item>
+          {mode === "record" && (
+            <>
+              <Form.Item
+                name="amendment"
+                label={t("Allow amending approved records")}
+                extra={t(
+                  "Users who may submit with this process and whose role has the pm.mhd-approvals.amend permission can open an approved record for changes, with a reason, and send it for approval again. If the change is rejected, withdrawn or discarded, the record goes back to the approved version.",
+                )}
+                valuePropName="checked"
+              >
+                <Switch data-testid="mhd-amendment" />
+              </Form.Item>
+              {amendment && (
+                <>
+                  <Form.Item
+                    name="amendmentLinesField"
+                    label={t("Lines saved with the record")}
+                    extra={t(
+                      "Optional. A one-to-many field of the record, such as the order's lines. Its rows are saved before the amendment and set back with the record.",
+                    )}
+                  >
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder={t("None")}
+                      options={fieldOptions(choices.itemsFields)}
+                      data-testid="mhd-amendment-lines"
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="revisionField"
+                    label={t("Revision number field")}
+                    extra={t(
+                      "Optional. An integer field of the record that is set to the revision number (1, 2, …) when an amendment is approved. Only the approval process can change it.",
+                    )}
+                  >
+                    <Select
+                      allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder={t("None")}
+                      options={fieldOptions(
+                        choices.revisionFields.filter((f) => f.name !== statusField),
+                      )}
+                      data-testid="mhd-revision-field"
+                    />
+                  </Form.Item>
+                </>
+              )}
+            </>
+          )}
           <Form.Item name="enabled" label={t("Enable the process")} valuePropName="checked">
             <Switch />
           </Form.Item>
@@ -561,7 +649,7 @@ interface StatusFieldKind {
   /** The name and title of the field the editor creates. */
   fieldName: string;
   fieldTitle: string;
-  values: readonly RequestStatus[];
+  values: readonly RecordStatus[];
   label: string;
   extra: string;
   createLabel: string;
@@ -576,7 +664,7 @@ const RECORD_STATUS: StatusFieldKind = {
   values: STATUS_VALUES,
   label: "Approval status field",
   extra:
-    "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.",
+    "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled, and in_amendment while an approved record is amended), so that you can filter, sort and report on it. Only the approval process can change it.",
   createLabel: "Add an approval status field",
   testId: "",
 };
@@ -606,8 +694,11 @@ function StatusFieldSetting({
   fields,
   options,
   onMetadataChanged,
+  unused = [],
 }: {
   kind: StatusFieldKind;
+  /** Values the process never writes: no choice is asked for them. */
+  unused?: readonly RecordStatus[];
   api: ApprovalsApi;
   process: ProcessRow | null;
   /** The collection holding the field: the record's, or the items'. */
@@ -622,7 +713,7 @@ function StatusFieldSetting({
   const value = Form.useWatch(kind.name, form) as string | undefined;
   const [busy, setBusy] = useState<"create" | "choices" | null>(null);
   const field = fields.find((f) => f.name === value);
-  const missing = missingStatusChoices(field, kind.values);
+  const missing = missingStatusChoices(field, kind.values, unused);
   const existing = fields.find((f) => f.name === kind.fieldName);
   const previous = process?.[kind.name];
   const id = (what: string) => `mhd-${what.replace("{}", kind.testId)}`;
@@ -635,7 +726,7 @@ function StatusFieldSetting({
         collectionName,
         statusFieldDefinition(
           t(kind.fieldTitle),
-          (s) => t(STATUS_TEXT[s]),
+          (s) => t(RECORD_STATUS_TEXT[s]),
           kind.fieldName,
           kind.values,
         ),
@@ -657,7 +748,7 @@ function StatusFieldSetting({
       await api.addFieldChoices(
         collectionName,
         value,
-        missing.map((s) => ({ value: s, label: t(STATUS_TEXT[s]) })),
+        missing.map((s) => ({ value: s, label: t(RECORD_STATUS_TEXT[s]) })),
       );
       await onMetadataChanged?.();
       message.success(t("The choices were added."));

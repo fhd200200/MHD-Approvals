@@ -17,6 +17,7 @@ import {
   normalizeSettings,
   type ListSettings,
 } from "./requests/listSettings";
+import { AmendDialog } from "./review/AmendDialog";
 import { BulkDecision } from "./review/BulkDecision";
 import { RequestTimeline } from "./review/RequestTimeline";
 import { CHANGED_EVENT, notifyChanged } from "./review/useRecordRequest";
@@ -217,6 +218,64 @@ SubmitForApprovalActionModel.registerFlow({
                 onSubmitted={(requestId) => {
                   notifyChanged(requestId);
                   ctx.message.success(ctx.t("Submitted for approval.", { ns: NS }));
+                  void view.close();
+                  void block?.resource?.refresh?.();
+                }}
+              />
+            </Direction>
+          ),
+        });
+      },
+    },
+  },
+});
+
+/** Record action: opens an approved record for changes, to be approved again. */
+export class RequestAmendmentActionModel extends ActionModel {
+  static scene = ActionSceneEnum.record;
+  override defaultProps = {
+    type: "link" as const,
+    title: tExpr("Request amendment", { ns: NS }),
+    icon: "EditOutlined",
+  };
+}
+RequestAmendmentActionModel.define({ label: tExpr("Request amendment", { ns: NS }) });
+RequestAmendmentActionModel.registerFlow({
+  key: "mhdAmend",
+  on: "click",
+  steps: {
+    open: {
+      async handler(ctx) {
+        const block = ctx.blockModel;
+        const collection = block?.collection;
+        const record = ctx.record as Record<string, unknown> | undefined;
+        if (!collection || !record) {
+          ctx.message.error(ctx.t("No record", { ns: NS }));
+          return;
+        }
+        if (collection.dataSourceKey && collection.dataSourceKey !== "main") {
+          ctx.message.error(ctx.t("Approvals work only with the main data source.", { ns: NS }));
+          return;
+        }
+        const sourceKey = collection.getFilterByTK(record) as string | number;
+        const api = new ApprovalsApi(ctx.api as RequestClient);
+        ctx.viewer.dialog({
+          title: ctx.t("Request amendment", { ns: NS }),
+          width: 520,
+          content: (view: { close: () => unknown }) => (
+            <Direction>
+              <AmendDialog
+                api={api}
+                collectionName={collection.name}
+                sourceKey={sourceKey}
+                onCancel={() => void view.close()}
+                onDone={(requestId) => {
+                  notifyChanged(requestId);
+                  ctx.message.success(
+                    ctx.t("The record is open for changes. Submit it for approval when done.", {
+                      ns: NS,
+                    }),
+                  );
                   void view.close();
                   void block?.resource?.refresh?.();
                 }}

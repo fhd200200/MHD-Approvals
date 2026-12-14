@@ -5,6 +5,7 @@ import type {
   ProcessInput,
   ProcessMatrix,
   ProcessRow,
+  RecordStatus,
   RequestStatus,
 } from "../api";
 
@@ -62,6 +63,12 @@ export interface FormValues {
   itemStatusField?: string;
   /** Cancel guard as "collection.field" (names have no dots), see `cancelGuardChoices`. */
   cancelGuard?: string;
+  /** Approved records may be amended (record mode). */
+  amendment: boolean;
+  /** The record's has-many field whose rows are saved and restored with it. */
+  amendmentLinesField?: string;
+  /** The record's integer field set to the revision number when an amendment is approved. */
+  revisionField?: string;
   enabled: boolean;
 }
 
@@ -133,6 +140,7 @@ export function emptyForm(notificationChannel?: string): FormValues {
     steps: [emptyStep()],
     lockAfterApproval: true,
     customPage: false,
+    amendment: false,
     useMatrix: false,
     matrix: emptyMatrix(),
     enabled: true,
@@ -210,6 +218,9 @@ export function toFormValues(row: ProcessRow): FormValues {
     cancelGuard: row.cancelGuard
       ? `${row.cancelGuard.collectionName}.${row.cancelGuard.field}`
       : undefined,
+    amendment: !!row.amendment,
+    amendmentLinesField: row.amendment?.linesField ?? undefined,
+    revisionField: row.amendment?.revisionField ?? undefined,
     enabled: row.enabled,
   };
 }
@@ -292,6 +303,14 @@ export function toProcessInput(values: FormValues, fields: MetadataField[]): Pro
       ? { itemStatusField: values.itemStatusField }
       : {}),
     ...(values.cancelGuard ? { cancelGuard: parseCancelGuard(values.cancelGuard) } : {}),
+    ...(values.mode === "record" && values.amendment
+      ? {
+          amendment: {
+            ...(values.amendmentLinesField ? { linesField: values.amendmentLinesField } : {}),
+            ...(values.revisionField ? { revisionField: values.revisionField } : {}),
+          },
+        }
+      : {}),
     enabled: values.enabled,
   };
 }
@@ -319,6 +338,10 @@ export function fieldChoices(fields: MetadataField[]) {
     conditionFields: scalar,
     // Text and select fields (the server also refuses fields the process itself uses).
     statusFields: scalar.filter((f) => f.type === "string"),
+    // Integer fields for the revision number (the server refuses keys and used fields).
+    revisionFields: scalar.filter(
+      (f) => (f.type === "integer" || f.type === "bigInt") && f.interface !== "id",
+    ),
   };
 }
 
@@ -354,8 +377,11 @@ export function cancelGuardChoices(
     );
 }
 
-/** The values written to the status field, in order. */
-export const STATUS_VALUES: readonly RequestStatus[] = [
+/**
+ * The values written to the status field, in order. `in_amendment` is written only by
+ * processes that allow amending approved records.
+ */
+export const STATUS_VALUES: readonly RecordStatus[] = [
   "in_review",
   "approved",
   "partially_approved",
@@ -363,6 +389,7 @@ export const STATUS_VALUES: readonly RequestStatus[] = [
   "returned",
   "withdrawn",
   "cancelled",
+  "in_amendment",
 ];
 
 /** The name of the status field the editor creates. */
@@ -373,7 +400,7 @@ export const STATUS_FIELD_NAME = "approval_status";
  * approved. They are request statuses, so they share their labels.
  */
 export const ITEM_STATUS_VALUES: readonly RequestStatus[] = STATUS_VALUES.filter(
-  (v) => v !== "partially_approved",
+  (v): v is RequestStatus => v !== "partially_approved" && v !== "in_amendment",
 );
 
 /** The name of the item status field the editor creates. */
@@ -385,19 +412,21 @@ export const ITEM_STATUS_FIELD_NAME = "item_approval_status";
  */
 export function missingStatusChoices(
   field: MetadataField | undefined,
-  values: readonly RequestStatus[] = STATUS_VALUES,
-): RequestStatus[] {
+  values: readonly RecordStatus[] = STATUS_VALUES,
+  /** Values the process never writes (`in_amendment` without amendments). */
+  unused: readonly RecordStatus[] = [],
+): RecordStatus[] {
   if (!field?.enum) return [];
   const offered = new Set(field.enum.map((o) => String(o.value)));
-  return values.filter((v) => !offered.has(v));
+  return values.filter((v) => !offered.has(v) && !unused.includes(v));
 }
 
 /** A select field for the collection manager, with a choice (and its label) per status. */
 export function statusFieldDefinition(
   title: string,
-  label: (status: RequestStatus) => string,
+  label: (status: RecordStatus) => string,
   name = STATUS_FIELD_NAME,
-  values: readonly RequestStatus[] = STATUS_VALUES,
+  values: readonly RecordStatus[] = STATUS_VALUES,
 ): Record<string, unknown> {
   return {
     name,

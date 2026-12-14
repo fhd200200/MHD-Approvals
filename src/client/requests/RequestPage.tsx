@@ -12,20 +12,34 @@ import {
 } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
-import type { ApprovalsApi } from "../api";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import type { AmendmentRow, ApprovalsApi } from "../api";
+import { AmendmentDiff } from "../review/AmendmentDiff";
 import { NS } from "../locale";
-import { STATUS_COLOR } from "../review/logic";
+import { shownAmendment, STATUS_COLOR } from "../review/logic";
 import { RequestTimeline } from "../review/RequestTimeline";
 import { ReviewActions } from "../review/ReviewActions";
 import { useRequest } from "../review/useRecordRequest";
 import { STATUS_TEXT } from "../submit/options";
 import { DesignedPage } from "./DesignedPage";
 import { compileText, formatValue, visibleFields, type FormatOptions } from "./format";
-import { parseRequestId } from "./paths";
+import { parseRequestId, requestPath } from "./paths";
 import { requestLabel } from "../../shared/numbering";
 
 type SnapshotItem = { key: string; values: Record<string, unknown> };
+
+const AMENDMENT_STATUS: Record<AmendmentRow["status"], { color: string; text: string }> = {
+  open: { color: "gold", text: "Open" },
+  applied: { color: "success", text: "Approved" },
+  restored: { color: "default", text: "Set back" },
+};
+
+const CLOSED_HOW: Record<string, string> = {
+  approved: "Approved",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  discarded: "Discarded",
+};
 
 const ITEM_STATUS: Record<string, string> = {
   pending: "Pending",
@@ -105,6 +119,9 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
     snapshot.items.map((i) => i.values),
   );
   const itemStatus = new Map(detail.items.map((i) => [String(i.key), i.status]));
+  const amendment = shownAmendment(detail);
+  const amendments = detail.amendments ?? [];
+  const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" });
 
   return (
     <div style={{ padding: 24 }} data-testid="mhd-request-page">
@@ -112,7 +129,7 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
       {title}
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
         <Card size="small">
-          <ReviewActions api={api} requestId={detail.id} />
+          <ReviewActions api={api} requestId={detail.id} changesButton={false} />
         </Card>
         {recordFields.length > 0 && (
           <Card size="small" title={t("Submitted values")}>
@@ -156,6 +173,54 @@ export function RequestPage({ api }: { api: ApprovalsApi }) {
                       </Tag>
                     );
                   },
+                },
+              ]}
+            />
+          </Card>
+        )}
+        {amendment && (
+          <Card
+            size="small"
+            title={t("Changes in amendment R{{revision}}", { revision: amendment.revision })}
+            data-testid="mhd-amendment-changes"
+          >
+            <AmendmentDiff api={api} requestId={detail.id} />
+          </Card>
+        )}
+        {amendments.length > 0 && (
+          <Card size="small" title={t("Amendments")}>
+            <Table<AmendmentRow>
+              size="small"
+              rowKey="id"
+              pagination={false}
+              data-testid="mhd-amendments"
+              dataSource={amendments}
+              columns={[
+                { title: t("Revision"), render: (_, a) => `R${a.revision}` },
+                {
+                  title: t("Status"),
+                  render: (_, a) => (
+                    <Tag color={AMENDMENT_STATUS[a.status].color}>
+                      {t(AMENDMENT_STATUS[a.status].text)}
+                      {a.status === "restored" && a.closedHow
+                        ? ` (${t(CLOSED_HOW[a.closedHow] ?? a.closedHow)})`
+                        : ""}
+                    </Tag>
+                  ),
+                },
+                { title: t("Reason"), render: (_, a) => <bdi>{a.reason}</bdi> },
+                { title: t("Requested by"), render: (_, a) => a.actor?.name ?? "" },
+                { title: t("Date"), render: (_, a) => dates.format(new Date(a.createdAt)) },
+                {
+                  title: t("Request"),
+                  render: (_, a) =>
+                    a.requestId === null ? (
+                      "—"
+                    ) : a.requestId === detail.id ? (
+                      t("This request")
+                    ) : (
+                      <Link to={requestPath(a.requestId)}>{t("Open")}</Link>
+                    ),
                 },
               ]}
             />

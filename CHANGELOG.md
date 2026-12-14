@@ -10,6 +10,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `amendmentDiff`: what an amendment changed, field by field and line by line (added, removed, changed), limited to what the reader may view.
 - The approval status field shows `in_amendment` during an amendment. New workflow events `amendment_started` and `amendment_restored`; `completed` carries the amendment, and `restored: true` when the record was set back. The completion notice says when the record was set back.
 - `cancel` is refused while an amendment is open, and on an approval that a later one replaced.
+- Amendments in the user interface: "Request amendment" and "Discard amendment" on the request page and in the approval actions block (with a reason and a warning), and a new **Request amendment** record button for tables and details blocks. A banner shows that a record is under amendment, with its reason and links between the approved request and the amendment's request.
+- The amendment's changes, colored: on the request page ("Changes in amendment R1") and through "View changes" in the approval actions block. Changed fields show the old value struck through and the new one; lines added are green, removed ones red and struck through, and changed values yellow with old → new. Only fields the reader may view are shown.
+- The request page lists the record's amendments (revision, status, reason, who, when, request). The timeline shows "Amendment R1 requested", "approved", and "rejected/withdrawn/discarded: the record was set back".
+- Process editor: "Allow amending approved records", with "Lines saved with the record" and "Revision number field". With amendments on, a select status field is asked for the "Under amendment" choice ("Add the missing choices"); without them it is not. New fields made with "Add an approval status field" include it.
+- The status column and the submit dialog show "Under amendment". The workflow trigger offers the "Amendment requested" and "Amendment ended, record set back" events.
 - Database change: a new table (`mhdApprovalAmendments`) and columns. Run `yarn nocobase upgrade` after updating the plugin.
 
 ## [1.0.0-beta.13] - 2026-12-14

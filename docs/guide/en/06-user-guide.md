@@ -104,3 +104,24 @@ After cancelling:
 - If the process has **Block cancelling while records exist in** a collection such as goods receipts, and the record has records there, the cancellation is refused ([the setting](03-process.md#block-cancelling-while-records-exist)).
 
 Only approved requests can be cancelled. A request still in review is withdrawn or rejected instead.
+
+## Amend an approved record
+
+If a purchase order was approved and something in it has to change (for example the supplier raised a quantity), you can open it for changes and send it for approval again, without cancelling it. This works when the process has **Allow amending approved records** ([the setting](03-process.md#amending-approved-records)), for its submitter whose role has the amend permission ([permissions](07-notifications-workflow.md#permissions)).
+
+1. Open the approved request's page, or the approval actions in the record's popup, or use the **Request amendment** button in the records table.
+2. Click **Request amendment**, enter the reason (required), and confirm.
+3. The record opens for changes, and its approval status becomes **Under amendment**. Edit the record and its lines as usual.
+4. Click **Submit for approval**. An amendment request is created, numbered like the approved request with `-R1` (the next amendment `-R2`), and it goes through the steps from the first one.
+
+What happens:
+
+- **The approved version is kept:** before the record opens, its values and lines are saved. The approved request stays **Approved** until the amendment ends.
+- **The reviewer sees the changes:** the amendment request's page has a **Changes** table: each changed field with its old value struck through and the new one, and the lines, **added in green**, **removed in red and struck through**, and changed values **in yellow** with old → new. The approval actions in a popup have a **View changes** button. Only fields the reviewer may see are compared.
+  ![Amendment comparison](../images/en/21-amendment-changes.png)
+
+- **If approved:** the amendment is applied, and the revision number field (if the process has one) becomes 1, then 2, and so on.
+- **If rejected or withdrawn:** the record and its lines **go back to the approved version** by themselves: added lines are deleted, removed ones come back, changed ones get their values back. The status returns to **Approved**.
+- **If you change your mind before submitting:** click **Discard amendment** on the approved request's page. The record goes back to the approved version. (If the amendment request was returned to you, you can discard the amendment from its page.)
+- **During an amendment:** the record cannot be deleted, and the approved request cannot be cancelled, until the amendment is approved or set back.
+- The approved request's timeline lists every amendment, and its page has an **Amendments** table with each revision, its status and reason.

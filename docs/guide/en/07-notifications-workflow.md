@@ -28,13 +28,15 @@ If the **Workflow** plugin is enabled in NocoBase, you get two new things:
 It starts the Workflow after any approval event. You can choose:
 
 - **Approval processes:** certain processes, or all of them.
-- **Events:** Submitted, Resubmitted, Decision made, Moved to the next step, Returned for changes, Withdrawn, Completed (approved or rejected), Approval cancelled.
+- **Events:** Submitted, Resubmitted, Decision made, Moved to the next step, Returned for changes, Withdrawn, Completed (approved or rejected), Approval cancelled, Amendment requested, Amendment ended, record set back.
 
 The trigger variables include: the event, who did it, their comment, and the request data (its number, process, collection, record ID, status…).
 
 **Example:** when the purchase order finishes as "Approved", edit the "payment status" field on the record, or send an email to purchasing. To reach the values of the record itself, add a Query node on the request's collection with the record ID.
 
 **Cancellation example:** on the "Approval cancelled" event, release the stock reserved in the warehouse or reverse the entry. The event data has the status the request had before (`previousStatus`), and the reason is the event's comment.
+
+**Amendment example:** on the "Completed" event, when the event data has `amendment` and the status is `approved`, release the old purchase order's commitment and post the commitment of the new lines. If the amendment is rejected or withdrawn, the "Amendment ended, record set back" event runs on the approved request, and the record is already back to its approved version.
 
 ### Node: Submit for approval
 
@@ -55,5 +57,6 @@ The request is recorded in the submitter's name, and the timeline shows **"Submi
 - **NocoBase permissions apply:** a user will not see a request on a record they are not allowed to see (including the Data scope). Fields they are not allowed to read do not show on the request page.
 - **Managing processes:** the settings page is for roles that have the plugin settings permission (`pm.mhd-approvals.configure`). The administrator has this permission automatically.
 - **Seeing all requests (the All tab):** for roles that have `pm.mhd-approvals.listAll`.
+- **Amending approved records:** for roles that have `pm.mhd-approvals.amend`, in processes with "Allow amending approved records", and for a user allowed to submit with the process. Whoever can see the approved request can see its amendments and their reasons.
 - **Cancelling approved requests:** for roles that have `pm.mhd-approvals.cancel`. It applies to every process, and only the administrator has it automatically. Whoever has it can open any request on a record they are allowed to see, to cancel it.
 - **Locking:** while the request is in review, **nobody** can edit the record or its items, not even the administrator, and not through the API either.

@@ -86,8 +86,8 @@ export const AR: Record<string, string> = {
     "يُشعَر المراجعون عند بدء مرحلتهم، ومقدّم الطلب عند اكتمال الطلب أو إعادته.",
   "Approval status field": "حقل حالة الاعتماد",
   None: "لا يوجد",
-  "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled), so that you can filter, sort and report on it. Only the approval process can change it.":
-    "اختياري. حقل نصي أو حقل اختيار في السجل يحمل دائمًا حالة آخر طلب له (in_review، approved، partially_approved، rejected، returned، withdrawn، cancelled)، لتتمكن من الفلترة والترتيب والتقارير بها. لا يغيّره إلا مسار الاعتماد.",
+  "Optional. A text or select field of the record that always holds its latest request's status (in_review, approved, partially_approved, rejected, returned, withdrawn, cancelled, and in_amendment while an approved record is amended), so that you can filter, sort and report on it. Only the approval process can change it.":
+    "اختياري. حقل نصي أو حقل اختيار في السجل يحمل دائمًا حالة آخر طلب له (in_review، approved، partially_approved، rejected، returned، withdrawn، cancelled، و in_amendment أثناء تعديل سجل معتمد)، لتتمكن من الفلترة والترتيب والتقارير بها. لا يغيّره إلا مسار الاعتماد.",
   "Add an approval status field": "إضافة حقل حالة الاعتماد",
   "The field was added.": "تمت إضافة الحقل.",
   "Fill for existing records": "ملء الحقل للسجلات الحالية",
@@ -289,7 +289,7 @@ export const AR: Record<string, string> = {
   "Enter a value.": "أدخل قيمة.",
   // Workflow
   "Approval event": "حدث اعتماد",
-  "Runs after an approval is submitted, decided, returned, withdrawn, completed or cancelled.":
+  "Runs after an approval is submitted, decided, returned, withdrawn, completed or cancelled, or when an approved record is amended.":
     "يعمل بعد إرسال طلب اعتماد أو اتخاذ قرار فيه أو إرجاعه أو سحبه أو اكتماله أو إلغاء اعتماده.",
   "Submits a record to an approval process.": "يرسل سجلًا إلى مسار اعتماد.",
   "Leave empty to run for every process.": "اتركه فارغًا ليعمل مع كل المسارات.",
@@ -324,6 +324,64 @@ export const AR: Record<string, string> = {
   "When on, the request page shows the page you design with the UI editor (open a request of this process and turn on the UI editor). When off, the built-in page is shown.":
     "عند التفعيل تعرض صفحة الطلب الصفحة التي تصممها بمحرر الواجهة (افتح طلبًا من هذا المسار وفعّل محرر الواجهة). عند الإيقاف تظهر الصفحة الافتراضية.",
   "Text; variables can be inserted as {{…}}.": "نص؛ يمكن إدراج متغيرات بالصيغة {{…}}.",
+  "Under amendment": "تحت التعديل",
+  "Request amendment": "طلب تعديل",
+  "Discard amendment": "إلغاء التعديل",
+  "The record opens for changes, and the changes must be approved again. Until then the approved version stays in effect. Enter the reason.":
+    "سيُفتح السجل للتعديل، ويجب اعتماد التعديلات من جديد. حتى ذلك الحين تظل النسخة المعتمدة سارية. أدخل السبب.",
+  "The record and its lines go back to the approved version. The changes made since are lost.":
+    "سيعود السجل وبنوده إلى النسخة المعتمدة، وتضيع التعديلات التي تمت بعدها.",
+  "View changes": "عرض التغييرات",
+  "Changes in amendment R{{revision}}": "التغييرات في التعديل R{{revision}}",
+  "Under amendment (R{{revision}})": "تحت التعديل (R{{revision}})",
+  "Amendment R{{revision}}: approved": "التعديل R{{revision}}: معتمد",
+  "Amendment R{{revision}}: ended, the record was set back":
+    "التعديل R{{revision}}: انتهى وأُعيد السجل إلى نسخته المعتمدة",
+  "Amendment R{{revision}} of an approved record": "التعديل R{{revision}} على سجل معتمد",
+  Reason: "السبب",
+  "Open the amendment's request": "فتح طلب التعديل",
+  "Edit the record, then submit it for approval. The approved version stays in effect until then.":
+    "عدّل السجل ثم أرسله للاعتماد. تظل النسخة المعتمدة سارية حتى ذلك الحين.",
+  "Open the approved request": "فتح الطلب المعتمد",
+  Added: "مضاف",
+  Removed: "محذوف",
+  Changed: "معدّل",
+  "Nothing you can see has changed from the approved version.":
+    "لا يوجد تغيير يمكنك رؤيته عن النسخة المعتمدة.",
+  "Approved version": "النسخة المعتمدة",
+  "New value": "القيمة الجديدة",
+  "Amendment R{{revision}} requested": "طُلب التعديل R{{revision}}",
+  "Amendment R{{revision}} approved": "اعتُمد التعديل R{{revision}}",
+  "Amendment R{{revision}} rejected: the record was set back to this version":
+    "رُفض التعديل R{{revision}}، وأُعيد السجل إلى هذه النسخة",
+  "Amendment R{{revision}} withdrawn: the record was set back to this version":
+    "سُحب التعديل R{{revision}}، وأُعيد السجل إلى هذه النسخة",
+  "Amendment R{{revision}} discarded: the record was set back to this version":
+    "أُلغي التعديل R{{revision}}، وأُعيد السجل إلى هذه النسخة",
+  Open: "مفتوح",
+  "Set back": "أُعيد للنسخة المعتمدة",
+  Discarded: "ملغى",
+  Amendments: "التعديلات",
+  Revision: "المراجعة",
+  "Requested by": "طلبه",
+  Date: "التاريخ",
+  "This request": "هذا الطلب",
+  "Amendment requested": "طلب تعديل",
+  "Amendment ended, record set back": "انتهى التعديل وأُعيد السجل",
+  "Allow amending approved records": "السماح بتعديل السجلات المعتمدة",
+  "Users who may submit with this process and whose role has the pm.mhd-approvals.amend permission can open an approved record for changes, with a reason, and send it for approval again. If the change is rejected, withdrawn or discarded, the record goes back to the approved version.":
+    "المستخدمون المسموح لهم بالإرسال بهذا المسار، ولدورهم صلاحية pm.mhd-approvals.amend، يمكنهم فتح سجل معتمد للتعديل مع ذكر السبب، ثم إرساله للاعتماد من جديد. إذا رُفض التعديل أو سُحب أو أُلغي، يعود السجل إلى نسخته المعتمدة.",
+  "Lines saved with the record": "البنود المحفوظة مع السجل",
+  "Optional. A one-to-many field of the record, such as the order's lines. Its rows are saved before the amendment and set back with the record.":
+    "اختياري. حقل واحد-إلى-متعدد في السجل، مثل بنود الأمر. تُحفظ صفوفه قبل التعديل وتعود مع السجل.",
+  "Revision number field": "حقل رقم المراجعة",
+  "Optional. An integer field of the record that is set to the revision number (1, 2, …) when an amendment is approved. Only the approval process can change it.":
+    "اختياري. حقل رقم صحيح في السجل يُكتب فيه رقم المراجعة (1، 2، …) عند اعتماد التعديل. لا يغيّره إلا مسار الاعتماد.",
+  "This record already has an open amendment.": "لهذا السجل تعديل مفتوح بالفعل.",
+  "This record cannot be amended: it must be approved, and you need the permission to amend it.":
+    "لا يمكن تعديل هذا السجل: يجب أن يكون معتمدًا، وأن تكون لديك صلاحية التعديل.",
+  "The record is open for changes. Submit it for approval when done.":
+    "السجل مفتوح للتعديل. أرسله للاعتماد عند الانتهاء.",
 };
 
 /** Registers the texts with the application's i18next instance. */

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApiError, ApprovalsApi, Eligibility } from "../api";
 import { NS } from "../locale";
-import { STATUS_TEXT, submitChoices } from "./options";
+import { RECORD_STATUS_TEXT, submitChoices } from "./options";
 
 export interface SubmitDialogProps {
   api: ApprovalsApi;
@@ -71,7 +71,7 @@ export function SubmitDialog({
     <Space direction="vertical" style={{ width: "100%" }} data-testid="mhd-submit-dialog">
       {latest && (
         <Typography.Text>
-          {t("Current status")}: <Tag>{t(STATUS_TEXT[latest.status])}</Tag>
+          {t("Current status")}: <Tag>{t(RECORD_STATUS_TEXT[latest.status])}</Tag>
         </Typography.Text>
       )}
       {choices.blocked ? (

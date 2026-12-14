@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.16] - 2026-12-14
+
 ### Changed
 
 - The request page's submitted values no longer show the fields the plugin writes itself: the process's status field and the amendment's revision field. This also applies to requests stored before.

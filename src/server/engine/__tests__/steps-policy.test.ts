@@ -208,4 +208,46 @@ describe("submissionPolicy", () => {
     );
     expect(() => submissionPolicy([h({})], "u", "p2")).toThrow(/original process/);
   });
+  describe("with an open amendment", () => {
+    const amendment = { id: "a1", actorId: "amy", baseRequestId: "r1" };
+    const approved = h({ id: "r1", status: "approved", initiatorId: "u" });
+
+    it("lets the user who requested it submit it, linked to the latest request", () => {
+      expect(submissionPolicy([approved], "amy", "p1", amendment)).toEqual({
+        kind: "amendment",
+        amendmentId: "a1",
+        previousRequestId: "r1",
+        processId: "p1",
+      });
+      // After an earlier amendment that was rejected: linked to that request.
+      const rejected = h({ id: "r2", sequence: 2, status: "rejected", initiatorId: "amy" });
+      expect(submissionPolicy([approved, rejected], "amy", "p1", amendment)).toMatchObject({
+        kind: "amendment",
+        previousRequestId: "r2",
+      });
+    });
+
+    it("resubmits it once returned", () => {
+      const returned = h({ id: "r2", sequence: 2, status: "returned", initiatorId: "amy" });
+      expect(submissionPolicy([approved, returned], "amy", "p1", amendment)).toEqual({
+        kind: "resubmit",
+        previousRequestId: "r2",
+        processId: "p1",
+        amendmentId: "a1",
+      });
+    });
+
+    it("refuses another user, another process, and a second submission", () => {
+      expect(() => submissionPolicy([approved], "u", "p1", amendment)).toThrowError(
+        expect.objectContaining({ code: "RESUBMIT_NOT_ALLOWED" }),
+      );
+      expect(() => submissionPolicy([approved], "amy", "p2", amendment)).toThrowError(
+        expect.objectContaining({ code: "RESUBMIT_NOT_ALLOWED" }),
+      );
+      const inReview = h({ id: "r2", sequence: 2, status: "in_review", initiatorId: "amy" });
+      expect(() => submissionPolicy([approved, inReview], "amy", "p1", amendment)).toThrowError(
+        expect.objectContaining({ code: "SUBMISSION_ACTIVE" }),
+      );
+    });
+  });
 });

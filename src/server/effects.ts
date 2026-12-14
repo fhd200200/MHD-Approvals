@@ -15,6 +15,8 @@ export const APPROVAL_EVENTS = [
   "withdrawn",
   "completed",
   "cancelled",
+  "amendment_started",
+  "amendment_restored",
 ] as const;
 export type ApprovalEventType = (typeof APPROVAL_EVENTS)[number];
 
@@ -102,6 +104,8 @@ export interface NoticePayload extends Data {
   processTitle: string;
   status?: string;
   comment?: string | null;
+  /** A rejected amendment: the record was set back to its approved version. */
+  restored?: boolean;
 }
 
 export interface EmitInput {
@@ -170,6 +174,7 @@ export class Effects {
           ...notice("completed", [info.initiatorId], {
             status: String(event.data?.status),
             comment: input.comment ?? null,
+            ...(event.data?.restored === true ? { restored: true } : {}),
           }),
         );
       } else if (event.type === "returned") {

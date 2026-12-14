@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Amend an approved record: a process with the new `amendment` setting lets its initiators whose role has the new **pm.mhd-approvals.amend** permission change an approved record and send it for approval again (`requestAmendment`, with a required reason). The record's values and its lines (optional `linesField`) are saved first; the approved request stays approved; the record cannot be deleted until the amendment ends. The amendment's request is numbered `<number>-R<revision>`. Approved: an optional integer `revisionField` gets the revision number. Rejected, withdrawn or discarded (`discardAmendment`): the record and its lines are set back to the saved version, in the same transaction (`RESTORE_FAILED` refuses the decision if that is not possible).
+- `amendmentDiff`: what an amendment changed, field by field and line by line (added, removed, changed), limited to what the reader may view.
+- The approval status field shows `in_amendment` during an amendment. New workflow events `amendment_started` and `amendment_restored`; `completed` carries the amendment, and `restored: true` when the record was set back. The completion notice says when the record was set back.
+- `cancel` is refused while an amendment is open, and on an approval that a later one replaced.
+- Database change: a new table (`mhdApprovalAmendments`) and columns. Run `yarn nocobase upgrade` after updating the plugin.
+
 ## [1.0.0-beta.13] - 2026-12-14
 
 ### Fixed

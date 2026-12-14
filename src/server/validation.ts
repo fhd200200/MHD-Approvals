@@ -99,6 +99,14 @@ export const processInput = z
     itemStatusField: name.optional(),
     /** Refuse cancelling an approved request while records of this collection point to it. */
     cancelGuard: z.object({ collectionName: name, field: name }).strict().optional(),
+    /**
+     * Approved records may be amended (mode "record"): the lines kept and restored with the
+     * record (a one-to-many field), and a whole-number field that counts approved amendments.
+     */
+    amendment: z
+      .object({ linesField: name.optional(), revisionField: name.optional() })
+      .strict()
+      .optional(),
     enabled: z.boolean().default(true),
   })
   .strict()
@@ -172,6 +180,20 @@ export const cancelInput = z
     reason: comment,
   })
   .strict();
+
+export const amendInput = z
+  .object({
+    requestId: recordId,
+    version: z.number().int().positive(),
+    reason: comment,
+  })
+  .strict();
+
+export const discardAmendmentInput = z
+  .object({ requestId: recordId, version: z.number().int().positive() })
+  .strict();
+
+export const amendmentDiffInput = z.object({ requestId: recordId }).strict();
 
 export const getInput = z.object({ requestId: recordId }).strict();
 

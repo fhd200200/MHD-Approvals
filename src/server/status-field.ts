@@ -30,6 +30,12 @@ export function itemFieldStatus(request: RequestStatus, item: ItemStatus): ItemF
   return "in_review";
 }
 
+/**
+ * Values of a record's status field: its latest request's status, or `in_amendment` while
+ * its approved request is reopened for changes (an amendment not submitted yet).
+ */
+export type RecordFieldStatus = RequestStatus | "in_amendment";
+
 /** A process's status fields: on the record, and on its items (mode "items"). */
 export interface StatusFields {
   statusField: string | null;
@@ -123,7 +129,7 @@ export class StatusWriter {
     collectionName: string,
     sourceKey: string,
     field: string | null,
-    status: RequestStatus,
+    status: RecordFieldStatus,
     transaction: Transaction,
   ): Promise<void> {
     if (!field) return;
@@ -140,6 +146,39 @@ export class StatusWriter {
     await this.db.getRepository(collectionName).update({
       filterByTk: sourceKey,
       values: { [field]: status },
+      transaction,
+      silent: true,
+      [STATUS_WRITE]: field,
+    } as never);
+  }
+
+  /**
+   * Writes an amendment's revision number to the record's revision field (a whole-number
+   * field), like `write`: through the repository, marked as the plugin's own write of that
+   * field. A field that no longer fits is skipped with a warning.
+   */
+  async writeRevision(
+    collectionName: string,
+    sourceKey: string,
+    field: string | null | undefined,
+    revision: number,
+    transaction: Transaction,
+  ): Promise<void> {
+    if (!field) return;
+    const collection = this.db.getCollection(collectionName);
+    if (
+      !isSourceCollection(collection) ||
+      !["integer", "bigInt"].includes(collection.getField(field)?.type ?? "")
+    ) {
+      this.logger?.warn("amendment revision not written: the field no longer fits", {
+        collectionName,
+        field,
+      });
+      return;
+    }
+    await this.db.getRepository(collectionName).update({
+      filterByTk: sourceKey,
+      values: { [field]: revision },
       transaction,
       silent: true,
       [STATUS_WRITE]: field,
@@ -289,9 +328,11 @@ export class StatusWriter {
         lock: transaction.LOCK.UPDATE,
       });
       const latest = await this.latestUnderLock(collection.name, ids, keys, transaction);
+      const amended = await this.amendmentStates(collection.name, latest, transaction);
       const byValue = new Map<string, string[]>();
       for (const [key, { status }] of latest) {
-        byValue.set(status, [...(byValue.get(status) ?? []), key]);
+        const value = amended.get(key) ?? status;
+        byValue.set(value, [...(byValue.get(value) ?? []), key]);
       }
       return this.setWhereDifferent(collection, field, byValue, transaction);
     });
@@ -356,13 +397,55 @@ export class StatusWriter {
     );
   }
 
+  /**
+   * The value of records whose status does not follow their latest request: `in_amendment`
+   * while an amendment is open and not submitted, `approved` when the latest request was an
+   * amendment that was rejected or withdrawn (the record was set back to its approved version).
+   */
+  private async amendmentStates(
+    collectionName: string,
+    latest: Map<string, { id: number; status: RequestStatus; amendmentId: number | null }>,
+    transaction: Transaction,
+  ): Promise<Map<string, RecordFieldStatus>> {
+    const result = new Map<string, RecordFieldStatus>();
+    if (latest.size === 0) return result;
+    const referenced = [...latest.values()]
+      .map((r) => r.amendmentId)
+      .filter((id): id is number => id !== null);
+    const rows = (await this.db.getModel("mhdApprovalAmendments").findAll({
+      where: {
+        sourceCollection: collectionName,
+        sourceKey: { [Op.in]: [...latest.keys()] },
+        [Op.or]: [{ status: "open" }, ...(referenced.length ? [{ id: referenced }] : [])],
+      },
+      attributes: ["id", "sourceKey", "baseRequestId", "status"],
+      raw: true,
+      transaction,
+    })) as unknown as Array<{
+      id: number;
+      sourceKey: string;
+      baseRequestId: number;
+      status: string;
+    }>;
+    for (const row of rows) {
+      const request = latest.get(row.sourceKey);
+      if (!request) continue;
+      if (row.status === "open" && Number(row.baseRequestId) === request.id) {
+        result.set(row.sourceKey, "in_amendment");
+      } else if (row.status === "restored" && Number(row.id) === request.amendmentId) {
+        result.set(row.sourceKey, "approved");
+      }
+    }
+    return result;
+  }
+
   /** Each record's latest request, read in the batch's transaction after its locks. */
   private async latestUnderLock(
     collectionName: string,
     processIds: unknown[],
     keys: string[],
     transaction: Transaction,
-  ): Promise<Map<string, { id: number; status: RequestStatus }>> {
+  ): Promise<Map<string, { id: number; status: RequestStatus; amendmentId: number | null }>> {
     const requests = this.db.getModel("mhdApprovalRequests");
     const { fn, col } = this.db.sequelize;
     const scope = { sourceCollection: collectionName, processId: { [Op.in]: processIds } };
@@ -375,11 +458,25 @@ export class StatusWriter {
     })) as unknown as Array<{ id: number | string }>;
     const rows = (await requests.findAll({
       where: { id: { [Op.in]: ids.map((r) => r.id) } },
-      attributes: ["id", "sourceKey", "status"],
+      attributes: ["id", "sourceKey", "status", "amendmentId"],
       raw: true,
       transaction,
-    })) as unknown as Array<{ id: number; sourceKey: string; status: RequestStatus }>;
-    return new Map(rows.map((r) => [r.sourceKey, { id: Number(r.id), status: r.status }]));
+    })) as unknown as Array<{
+      id: number;
+      sourceKey: string;
+      status: RequestStatus;
+      amendmentId: number | null;
+    }>;
+    return new Map(
+      rows.map((r) => [
+        r.sourceKey,
+        {
+          id: Number(r.id),
+          status: r.status,
+          amendmentId: r.amendmentId === null ? null : Number(r.amendmentId),
+        },
+      ]),
+    );
   }
 }
 

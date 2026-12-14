@@ -42,6 +42,9 @@ export const COLLECTIONS: CollectionOptions[] = [
       // Cancelling an approved request is refused while records of this collection point
       // to the record through this many-to-one field, e.g. goods receipts of an order.
       { name: "cancelGuard", type: "json" },
+      // Approved records may be amended: `{ linesField?, revisionField? }`, or null (see
+      // amendments.ts). Mode "record" only.
+      { name: "amendment", type: "json" },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
     ],
@@ -70,6 +73,8 @@ export const COLLECTIONS: CollectionOptions[] = [
       { name: "steps", type: "json", allowNull: false },
       { name: "version", type: "integer", allowNull: false, defaultValue: 1 },
       { name: "previousRequestId", type: "bigInt", unique: true },
+      // The amendment this request submits (an approved record reopened for changes).
+      { name: "amendmentId", type: "bigInt" },
       { name: "lockAfterApproval", type: "boolean", allowNull: false, defaultValue: true },
       { name: "notificationChannel", type: "string" },
       { name: "snapshot", type: "json" },
@@ -191,6 +196,34 @@ export const COLLECTIONS: CollectionOptions[] = [
     ],
     // A record can be locked by one request only: this also blocks double submission.
     indexes: [{ fields: ["collectionName", "recordKey"], unique: true }, { fields: ["requestId"] }],
+  },
+  {
+    ...base,
+    // Amendments of approved records: the record and its lines as they were approved
+    // (restored when the amendment is rejected, withdrawn or discarded) and as amended.
+    name: "mhdApprovalAmendments",
+    fields: [
+      id,
+      { name: "processId", type: "bigInt", allowNull: false },
+      { name: "sourceCollection", type: "string", allowNull: false },
+      { name: "sourceKey", type: "string", allowNull: false },
+      // The approved request it amends, and the request that submits it (once submitted).
+      { name: "baseRequestId", type: "bigInt", allowNull: false },
+      { name: "requestId", type: "bigInt" },
+      { name: "revision", type: "integer", allowNull: false },
+      // open | applied | restored
+      { name: "status", type: "string", allowNull: false },
+      { name: "reason", type: "text", allowNull: false },
+      { name: "actorId", type: "string", allowNull: false },
+      // Stored values (see amendments.ts): before the changes, and after them once closed.
+      { name: "before", type: "json", allowNull: false },
+      { name: "after", type: "json" },
+      // Who closed it and how: approved, rejected, withdrawn or discarded.
+      { name: "closedBy", type: "string" },
+      { name: "closedHow", type: "string" },
+      { name: "closedAt", type: "date" },
+    ],
+    indexes: [{ fields: ["sourceCollection", "sourceKey"] }, { fields: ["baseRequestId"] }],
   },
   {
     ...base,

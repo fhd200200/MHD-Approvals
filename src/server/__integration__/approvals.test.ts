@@ -133,6 +133,7 @@ describe("process administration", () => {
       mhdApprovalDecisions: "required",
       mhdApprovalEvents: "required",
       mhdApprovalLocks: "required",
+      mhdApprovalAmendments: "required",
       mhdApprovalOutbox: "log",
     });
   });

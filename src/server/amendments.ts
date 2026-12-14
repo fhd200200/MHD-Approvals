@@ -6,8 +6,13 @@ type Data = Record<string, unknown>;
 
 /** A process's amendment setting (mode "record"). */
 export interface AmendmentSetting {
+  /** The process's lines field (see `ProcessInput.linesField`). */
   linesField?: string;
   revisionField?: string;
+  /** Fields of the record that an amendment may not change. */
+  fixedFields?: string[];
+  /** Lines of the approved version may not be removed (unless false). */
+  keepApprovedLines?: boolean;
 }
 
 /** The lines of a stored version, in key order. Their link to the record is not stored. */

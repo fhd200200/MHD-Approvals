@@ -355,6 +355,17 @@ export class ApprovalStore {
     return new Map(rows.map((r) => [r.get("recordKey") as string, Number(r.get("requestId"))]));
   }
 
+  /** The process of each request, by request id. */
+  async processesOf(requestIds: number[], transaction?: Transaction): Promise<Map<number, number>> {
+    if (requestIds.length === 0) return new Map();
+    const rows = await this.model("mhdApprovalRequests").findAll({
+      where: { id: { [Op.in]: requestIds } },
+      attributes: ["id", "processId"],
+      ...(transaction ? { transaction } : {}),
+    });
+    return new Map(rows.map((r) => [Number(r.get("id")), Number(r.get("processId"))]));
+  }
+
   /** Display names for user ids — nickname or username, never e-mail. */
   async userNames(ids: Iterable<string>): Promise<Map<string, string>> {
     const unique = [...new Set(ids)].filter((id) => /^\d+$/.test(id));

@@ -42,9 +42,16 @@ export const COLLECTIONS: CollectionOptions[] = [
       // Cancelling an approved request is refused while records of this collection point
       // to the record through this many-to-one field, e.g. goods receipts of an order.
       { name: "cancelGuard", type: "json" },
-      // Approved records may be amended: `{ linesField?, revisionField? }`, or null (see
-      // amendments.ts). Mode "record" only.
+      // Approved records may be amended: `{ revisionField?, fixedFields?, keepApprovedLines? }`,
+      // or null (see amendments.ts). Mode "record" only.
       { name: "amendment", type: "json" },
+      // Mode "record": the one-to-many field of the lines saved with the record. They are
+      // locked with it, and an amendment stores and restores them.
+      { name: "linesField", type: "string" },
+      // Fields still writable while locked: `{ record: [{ field, values? }], lines: [...] }`.
+      { name: "lockExceptions", type: "json" },
+      // Fields the plugin sets when a request ends: `[{ when, field, value }]`.
+      { name: "resultFields", type: "json" },
       { name: "enabled", type: "boolean", allowNull: false, defaultValue: true },
       { name: "revision", type: "integer", allowNull: false, defaultValue: 1 },
     ],

@@ -57,15 +57,16 @@ Rules:
 
 Require the **pm.mhd-approvals.configure** snippet.
 
-| Action              | Values                                                        |
-| ------------------- | ------------------------------------------------------------- |
-| `listProcesses`     | —                                                             |
-| `getProcess`        | `id`                                                          |
-| `saveProcess`       | `id?`, `values` (process definition)                          |
-| `setProcessEnabled` | `id`, `enabled`                                               |
-| `deleteProcess`     | `id` (only when the process has no requests)                  |
-| `backfillStatus`    | `id` (a process with a `statusField` or an `itemStatusField`) |
-| `metadata`          | — (collections, fields, users, roles for the editor)          |
+| Action              | Values                                                                       |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `listProcesses`     | —                                                                            |
+| `getProcess`        | `id`                                                                         |
+| `saveProcess`       | `id?`, `values` (process definition)                                         |
+| `setProcessEnabled` | `id`, `enabled`                                                              |
+| `deleteProcess`     | `id` (only when the process has no requests)                                 |
+| `backfillStatus`    | `id` (a process with a `statusField` or an `itemStatusField`)                |
+| `lockApproved`      | `id` (a process with `lockAfterApproval`; see [Record locks](#record-locks)) |
+| `metadata`          | — (collections, fields, users, roles for the editor)                         |
 
 The **pm.mhd-approvals.listAll** snippet enables `list` with `view: "all"`, and reading any request whose source record the user can view.
 
@@ -129,6 +130,9 @@ The **pm.mhd-approvals.amend** snippet enables `requestAmendment`, and reading a
 - Step `whenEmpty`: `"fail"` (default: the submission is refused with `NO_REVIEWERS`) or `"skip"` (a step that finds nobody, from any reviewer source, is left out; at least one step must remain).
 - `customPage`: when `true`, the request page (`/admin/mhd-approvals/requests/<id>`) shows a page designed in the UI editor for this process instead of the built-in one. See [Request page](#request-page).
 
+- `linesField` (optional, record mode only): a has-many field of the record pointing to another business collection (its lines). The lines are locked with the record, and saved and restored with it in an amendment. See [Record locks](#record-locks).
+- `lockExceptions` (optional): `{ "record": [{ "field": "notes" }, { "field": "status", "values": ["closed", "cancelled"] }], "lines": [{ "field": "received_qty" }] }`, the fields still writable on a locked record and on its locked lines (items in mode `items`), each with an optional list of the only values it may take. At most 30 a side. A field must be a plain field or a many-to-one field (its foreign key) of that collection, not a key, sensitive, a formula, the link to the record, or a field the plugin writes (status, item status, revision); `values` only on plain fields (`INVALID_PROCESS`).
+- `resultFields` (optional): `[{ "when": "approved", "field": "status", "value": "approved" }, { "when": "cancelled", "field": "status", "value": "cancelled" }]`, a plain field of the record set to a value when a request (or an amendment's request) is approved, or an approved request is cancelled. Written like the status field: in the same transaction, through the repository (workflows run), passing the record lock. At most 4, one per `when` and field.
 - `cancelGuard` (optional): `{ "collectionName": "receipts", "field": "order" }`. `field` must be a many-to-one field of another business collection that points to the process's collection by its primary key (`INVALID_PROCESS` otherwise). See [Cancelling](#cancelling-an-approved-request).
 
 `notificationChannel` names a channel from **Notification manager**; saving a process with a channel that does not exist fails with `INVALID_PROCESS`. `metadata` lists the available channels (`notificationChannels: [{ name, title, type }]`).
@@ -172,6 +176,10 @@ Notifications and workflow events are written to an internal outbox **in the sam
 ## Record locks
 
 - While a request is in review (and after approval, with `lockAfterApproval`), NocoBase refuses to create, change or delete its record and items, and to add or move items into it, with `RECORD_LOCKED` (423). This applies to every write through NocoBase, including the API, bulk writes and upserts.
+- With `linesField` (record mode), the record's lines are locked with it: none can be changed, deleted, added to the record or moved into it. Lines added in the meantime are locked too when an amendment's request is submitted.
+- `lockExceptions` lets the listed fields change on a locked record and its lines, to the listed values only when given (`RECORD_LOCKED`, with `details: { field }` or `{ field, values }`). Creating, deleting and moving stay refused.
+- A save that changes nothing passes, as does a change to values NocoBase computes (formula fields, timestamps, created/updated by).
+- `lockApproved` locks the records approved before the process locked them (or locked their lines): for each record whose latest request of the process is `approved`, `partially_approved` or `cancelled`, without an open amendment, the locks that request would hold now are added. A record with a lock of another request is skipped. Result: `{ locked, skipped }`.
 - Writes to a collection used by a process must run in a transaction (`TRANSACTION_REQUIRED`); NocoBase's own writes always do.
 - Only collections used by a process (as records or items) are checked; writes to any other collection pass without a query. Each node keeps that list for up to 10 seconds and drops it when a process changes, on every node. A submission adds its collections to the list at once, on every node, so its locks hold even if the process was created moments before on another node.
 - Direct SQL, other data sources, and writes with hooks turned off are not checked.
@@ -198,6 +206,9 @@ A process with `amendment` (record mode only, else `INVALID_PROCESS`) lets its i
 - `linesField` (optional): a has-many field of the record pointing to another business collection (its lines). Its rows are saved and restored with the record.
 - `revisionField` (optional): an integer field of the record that the plugin sets to the revision number when an amendment is approved. It cannot be a key, unique, required, sensitive or used by the process, and it is protected like the status field (`STATUS_FIELD_PROTECTED`).
 - `{}` turns amendments on with neither.
+- The lines field can also be set at the top level (`linesField`), which is where it is stored from 1.0.0-beta.15; a process saved before keeps working, and `getProcess` returns it in both places.
+- `fixedFields` (optional): fields of the record that cannot change during an amendment (`FIXED_IN_AMENDMENT`, 409), for example the supplier or the currency. Same rules as `lockExceptions`.
+- `keepApprovedLines` (default on): the lines of the approved version can be changed but not deleted during an amendment (`APPROVED_LINE`, 409); lines added in the amendment can. `false` allows deleting them.
 
 Flow:
 

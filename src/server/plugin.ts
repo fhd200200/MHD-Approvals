@@ -59,6 +59,7 @@ const CONFIGURE_ACTIONS = [
   "setProcessEnabled",
   "deleteProcess",
   "backfillStatus",
+  "lockApproved",
   "metadata",
 ];
 
@@ -79,6 +80,7 @@ export default class MhdApprovalsServer extends Plugin {
       this.service.store,
       (transaction) => this.service.boundCollections(transaction),
       (transaction) => this.service.statusFields(transaction),
+      (transaction) => this.service.lockRules(transaction),
     );
 
     // Side effects: written with each state change, delivered after commit.
@@ -174,6 +176,7 @@ export default class MhdApprovalsServer extends Plugin {
         }),
         deleteProcess: run((a, v) => s.deleteProcess(a, parse(idInput, v).id)),
         backfillStatus: run((a, v) => s.backfillStatus(a, parse(idInput, v).id)),
+        lockApproved: run((a, v) => s.lockApproved(a, parse(idInput, v).id)),
         metadata: run((a) => s.metadata(a)),
       },
     });

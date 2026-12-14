@@ -1,5 +1,6 @@
 import type { Database, Model, Transaction } from "@nocobase/database";
 import { Op } from "@nocobase/database";
+import { sameStored } from "./amendments";
 import { ApprovalError } from "./engine";
 import { isSourceCollection } from "./metadata";
 import { STATUS_WRITE } from "./status-field";
@@ -35,6 +36,24 @@ interface ParentRef {
 }
 
 type Listener = Parameters<Database["on"]>[1];
+
+/** Values a writable field may take (`null`: any). */
+export type WritableColumns = Map<string, ReadonlySet<string> | null>;
+
+/** What a process lets through its locks, by column (a many-to-one field's foreign key). */
+export interface LockRules {
+  collectionName: string;
+  /** The lines (mode "record") or items (mode "items") locked with the record. */
+  linesCollection: string | null;
+  record: WritableColumns;
+  lines: WritableColumns;
+  /** Columns of the record an amendment may not change. */
+  fixed: ReadonlySet<string>;
+}
+
+/** Field types whose columns NocoBase writes on every save, or computes: never "a change". */
+const AUTOMATIC_TYPES = new Set(["formula", "createdAt", "updatedAt", "createdBy", "updatedBy"]);
+const AUTOMATIC_NAMES = ["createdAt", "updatedAt", "createdById", "updatedById"];
 
 /** How long a node trusts its list of collections bound to a process (also invalidated by sync messages). */
 const BOUND_TTL_MS = 10_000;
@@ -78,6 +97,9 @@ export class LockGuards {
   /** Status fields per collection: only the plugin writes them. Cached like `bound`. */
   private fields: { map: Map<string, Set<string>>; at: number } | null = null;
   private fieldsLoading: Promise<Map<string, Set<string>>> | null = null;
+  /** Lock rules per process id. Cached like `bound`. */
+  private rules: { map: Map<number, LockRules>; at: number } | null = null;
+  private rulesLoading: Promise<Map<number, LockRules>> | null = null;
 
   constructor(
     private readonly db: Database,
@@ -86,6 +108,9 @@ export class LockGuards {
     private readonly loadStatusFields: (
       transaction?: Transaction,
     ) => Promise<Map<string, Set<string>>> = async () => new Map(),
+    private readonly loadLockRules: (
+      transaction?: Transaction,
+    ) => Promise<Map<number, LockRules>> = async () => new Map(),
   ) {
     this.listeners = [
       [
@@ -137,6 +162,65 @@ export class LockGuards {
     this.loading = null;
     this.fields = null;
     this.fieldsLoading = null;
+    this.rules = null;
+    this.rulesLoading = null;
+  }
+
+  /** The lock rules of each process; one load serves concurrent writers (as `reload`). */
+  private async lockRules(transaction?: Transaction): Promise<Map<number, LockRules>> {
+    if (this.rules && Date.now() - this.rules.at <= BOUND_TTL_MS) return this.rules.map;
+    if (!this.rulesLoading) {
+      const generation = this.generation;
+      const loading = this.loadLockRules(transaction)
+        .then((map) => {
+          if (generation === this.generation) this.rules = { map, at: Date.now() };
+          return map;
+        })
+        .finally(() => {
+          if (this.rulesLoading === loading) this.rulesLoading = null;
+        });
+      this.rulesLoading = loading;
+    }
+    return this.rulesLoading;
+  }
+
+  /** The rules of the processes that hold these locks, by request id. */
+  private async rulesOf(
+    requestIds: Iterable<number>,
+    transaction?: Transaction,
+  ): Promise<Map<number, LockRules>> {
+    const processes = await this.store.processesOf([...new Set(requestIds)], transaction);
+    const rules = await this.lockRules(transaction);
+    const byRequest = new Map<number, LockRules>();
+    for (const [requestId, processId] of processes) {
+      const rule = rules.get(processId);
+      if (rule) byRequest.set(requestId, rule);
+    }
+    return byRequest;
+  }
+
+  /** Columns NocoBase sets on every save or computes (timestamps, authors, formulas). */
+  private automaticColumns(name: string): Set<string> {
+    const columns = new Set(AUTOMATIC_NAMES);
+    const fields = this.db.getCollection(name)?.fields;
+    for (const [fieldName, field] of fields ?? []) {
+      if (!AUTOMATIC_TYPES.has(field.type)) continue;
+      columns.add(fieldName);
+      const fk = field.options.foreignKey as string | undefined;
+      if (fk) columns.add(fk);
+    }
+    return columns;
+  }
+
+  /** The columns a save really changes ("10.00" written as 10 is no change). */
+  private realChanges(name: string, instance: Model): string[] {
+    const changed = instance.changed();
+    if (!changed) return [];
+    const automatic = this.automaticColumns(name);
+    return changed.filter(
+      (column) =>
+        !automatic.has(column) && !sameStored(instance.previous(column), instance.get(column)),
+    );
   }
 
   /** The status fields of a collection; one load serves concurrent writers (as `reload`). */
@@ -323,7 +407,7 @@ export class LockGuards {
     const name = this.nameOf(instance);
     if (await this.watched(name, options.transaction)) {
       if (!destroying && (await this.checkStatusFields(name, [instance], options))) return;
-      await this.check(name, [instance], options.transaction, false, destroying);
+      await this.check(name, [instance], options.transaction, { destroying });
     }
   }
 
@@ -339,7 +423,10 @@ export class LockGuards {
     }
     if (await this.checkStatusFields(name, instances, options, duplicate)) return;
     // With updateOnDuplicate, "new" instances may overwrite existing rows: check their keys too.
-    await this.check(name, instances, options.transaction, !!options.updateOnDuplicate?.length);
+    await this.check(name, instances, options.transaction, {
+      mayExist: !!options.updateOnDuplicate?.length,
+      strict: true,
+    });
   }
 
   private async checkBulk(options: WriteOptions, destroying = false): Promise<void> {
@@ -361,7 +448,7 @@ export class LockGuards {
         throw protectedError(field);
       }
     }
-    await this.check(name, rows, options.transaction, false, destroying);
+    await this.check(name, rows, options.transaction, { destroying });
     // An update can also move items to another (possibly locked) parent.
     if (options.attributes) {
       for (const row of rows) row.set(options.attributes);
@@ -402,7 +489,8 @@ export class LockGuards {
           });
     await this.checkUpsertStatus(name, values, existing, options);
     const instances = options.instance ? [...existing, options.instance] : existing;
-    await this.check(name, instances, options.transaction);
+    // An upsert writes its values over the rows it matches: any lock refuses it.
+    await this.check(name, instances, options.transaction, { strict: true });
   }
 
   /**
@@ -472,12 +560,18 @@ export class LockGuards {
     return [...refs.values()];
   }
 
+  /**
+   * Refuses writes to locked rows and to the lines of locked records. A save of a locked row
+   * may change only the columns the process lets through (with their allowed values);
+   * one that changes nothing passes. Deleting, adding or moving lines is refused. While a
+   * record is amended, its fixed columns may not change and its approved lines may not be
+   * deleted. `strict`: any lock refuses the write (upserts, bulk creates).
+   */
   private async check(
     name: string,
     instances: Model[],
     transaction?: Transaction,
-    mayExist = false,
-    destroying = false,
+    { mayExist = false, destroying = false, strict = false } = {},
   ): Promise<void> {
     await this.requireTransaction(name, transaction);
     const pk = this.db.getCollection(name).model.primaryKeyAttribute;
@@ -526,19 +620,123 @@ export class LockGuards {
       }
     }
 
-    const amendments = destroying ? [...keys].map(amendmentMarker) : [];
-    const locked = await this.store.lockedKeys(
+    const amendments = [...keys].map(amendmentMarker);
+    const found = await this.store.lockedKeys(
       name,
       [...keys, ...markers, ...amendments],
       transaction,
     );
-    if (amendments.some((marker) => locked.has(marker))) {
-      throw new ApprovalError(
-        "AMENDMENT_OPEN",
-        "This record has an open amendment and cannot be deleted. Submit or discard the amendment first.",
-      );
+    if (found.size === 0) return;
+    const locked = new Map([...found].filter(([key]) => !key.startsWith("~")));
+    const amended = new Map([...found].filter(([key]) => key.startsWith("~")));
+    const rules = await this.rulesOf(found.values(), transaction);
+
+    if (destroying) {
+      if (amended.size > 0) {
+        const [requestId] = amended.values();
+        throw rules.get(requestId as number)?.collectionName === name
+          ? new ApprovalError(
+              "AMENDMENT_OPEN",
+              "This record has an open amendment and cannot be deleted. Submit or discard the amendment first.",
+            )
+          : new ApprovalError(
+              "APPROVED_LINE",
+              "This line is part of the approved version and cannot be removed in an amendment. Change it instead.",
+            );
+      }
+      if (locked.size > 0) throw lockedError(locked);
+      return;
     }
-    if (locked.size > 0) throw lockedError(locked);
+    if (locked.size > 0 && strict) throw lockedError(locked);
+
+    const refs = this.parentRefs(name);
+    for (const instance of instances) {
+      const own = [instance.get(pk), instance.previous(pk)]
+        .filter((v) => v !== undefined && v !== null)
+        .map(String);
+      const lockedBy =
+        own.map((k) => locked.get(k)).find((id) => id !== undefined) ??
+        refs
+          .flatMap((ref) =>
+            [instance.get(ref.foreignKey), instance.previous(ref.foreignKey)]
+              .filter((v) => v !== undefined && v !== null)
+              .map((v) => parentMarker(ref.foreignKey, v)),
+          )
+          .map((m) => locked.get(m))
+          .find((id) => id !== undefined);
+      if (lockedBy !== undefined) {
+        // A new line of a locked record, or a line moved to or from one.
+        if (instance.isNewRecord) throw lockedError(new Map([["", lockedBy]]));
+        const moved = [pk, ...refs.map((ref) => ref.foreignKey)].some(
+          (column) =>
+            instance.changed(column) &&
+            !sameStored(instance.previous(column), instance.get(column)),
+        );
+        if (moved) throw lockedError(new Map([["", lockedBy]]));
+        const rule = rules.get(lockedBy);
+        const writable =
+          rule?.collectionName === name
+            ? rule.record
+            : rule?.linesCollection === name
+              ? rule.lines
+              : undefined;
+        for (const column of this.realChanges(name, instance)) {
+          const allowed = writable?.get(column);
+          if (allowed === undefined) throw this.fieldLocked(name, column, lockedBy);
+          if (allowed && !allowed.has(String(instance.get(column)))) {
+            throw this.valueLocked(name, column, allowed, lockedBy);
+          }
+        }
+      }
+      const amendedBy = own.map((k) => amended.get(amendmentMarker(k))).find((v) => v);
+      const rule = amendedBy === undefined ? undefined : rules.get(amendedBy);
+      if (rule?.collectionName === name && rule.fixed.size > 0) {
+        const fixed = this.realChanges(name, instance).find((c) => rule.fixed.has(c));
+        if (fixed) {
+          throw new ApprovalError(
+            "FIXED_IN_AMENDMENT",
+            `"${this.titleOf(name, fixed)}" cannot change in an amendment.`,
+            { field: fixed },
+          );
+        }
+      }
+    }
+  }
+
+  /** A column's field title, for messages (a foreign key shows its association's title). */
+  private titleOf(name: string, column: string): string {
+    const collection = this.db.getCollection(name);
+    for (const field of collection?.fields.values() ?? []) {
+      if (
+        field.name === column ||
+        (field.type === "belongsTo" && field.options.foreignKey === column)
+      ) {
+        const title = (field.options.uiSchema as { title?: unknown } | undefined)?.title;
+        return typeof title === "string" && title && !title.includes("{{") ? title : field.name;
+      }
+    }
+    return column;
+  }
+
+  private fieldLocked(name: string, column: string, requestId: number): ApprovalError {
+    return new ApprovalError(
+      "RECORD_LOCKED",
+      `This record is locked by approval request #${requestId}: "${this.titleOf(name, column)}" cannot be changed while the request is in review or after it is approved.`,
+      { requestId, field: column },
+    );
+  }
+
+  private valueLocked(
+    name: string,
+    column: string,
+    allowed: ReadonlySet<string>,
+    requestId: number,
+  ): ApprovalError {
+    return new ApprovalError(
+      "RECORD_LOCKED",
+      `This record is locked by approval request #${requestId}: "${this.titleOf(name, column)}" can only be set to ${[...allowed].join(", ")}.`,
+      { requestId, field: column, values: [...allowed] },
+    );
   }
 }
 

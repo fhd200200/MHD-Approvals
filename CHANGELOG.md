@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- Lines locked with the record: a whole-record process with the new `linesField` locks the record's lines with it, in review and (with "Keep the record locked after approval") after approval. Lines cannot be changed, deleted or added. The amendment setting's lines field moves here; processes saved before keep working.
+- Fields still writable while locked (`lockExceptions`): fields of the record and of its lines (or items) that may change on a locked record, optionally only to listed values, for example a status that may become `closed`.
+- A save that changes nothing, and values NocoBase computes (formulas, timestamps), no longer count as a change of a locked record.
+- Amendments: `fixedFields`, fields that cannot change during an amendment (`FIXED_IN_AMENDMENT`), and approved lines that can be changed but not deleted (`APPROVED_LINE`, on by default; `keepApprovedLines: false` turns it off).
+- Result fields (`resultFields`): a field of the record set to a value when a request is approved or cancelled, so a workflow is no longer needed for that.
+- `lockApproved`: locks the records a process approved before it kept them (or their lines) locked.
+
+### Changed
+
+- With an amendment process that has a lines field, deleting a line of the approved version during an amendment is now refused unless `keepApprovedLines` is `false`.
+- Database change: new process columns (`linesField`, `lockExceptions`, `resultFields`). Run `yarn nocobase upgrade` after updating the plugin.
+
 ## [1.0.0-beta.14] - 2026-12-14
 
 ### Added

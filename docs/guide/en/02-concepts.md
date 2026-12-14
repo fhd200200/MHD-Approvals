@@ -23,21 +23,24 @@ With **In order, one after another**, the order comes from the **Order field** i
 
 ## Request statuses
 
-| Status                 | Meaning                                                                                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **In review**          | The request is running and waiting for a decision. The record is **locked**. Nobody can edit or delete it.                                    |
-| **Approved**           | All items were approved.                                                                                                                      |
-| **Partially approved** | Some items were approved and some were rejected (in line items mode only).                                                                    |
-| **Rejected**           | The request, or all of its items, were rejected.                                                                                              |
-| **Returned**           | A reviewer sent it back to the submitter for changes. The record opens for editing, and the submitter can submit it again.                    |
-| **Withdrawn**          | The submitter withdrew it before it finished.                                                                                                 |
-| **Cancelled**          | It was approved, then someone with the cancel permission cancelled it with a reason ([details](06-user-guide.md#cancel-an-approved-request)). |
+| Status                 | Meaning                                                                                                                                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **In review**          | The request is running and waiting for a decision. The record is **locked**. Nobody can edit or delete it.                                                                                               |
+| **Approved**           | All items were approved.                                                                                                                                                                                 |
+| **Partially approved** | Some items were approved and some were rejected (in line items mode only).                                                                                                                               |
+| **Rejected**           | The request, or all of its items, were rejected.                                                                                                                                                         |
+| **Returned**           | A reviewer sent it back to the submitter for changes. The record opens for editing, and the submitter can submit it again.                                                                               |
+| **Withdrawn**          | The submitter withdrew it before it finished.                                                                                                                                                            |
+| **Cancelled**          | It was approved, then someone with the cancel permission cancelled it with a reason ([details](06-user-guide.md#cancel-an-approved-request)).                                                            |
+| **Under amendment**    | An approved record was opened for changes. The approved request stays **Approved**; this is the status the record's status field and column show ([details](06-user-guide.md#amend-an-approved-record)). |
 
 ## Record locking
 
 - While the request is **In review**, the record and its items are locked: no editing, no deleting, and no adding items.
 - After **approval**, the record stays locked, unless you turn off the option **Keep the record locked after approval** in the process.
 - After rejection, return or withdrawal, the lock is removed.
+- If the process has **Lines locked with the record**, the record's lines are locked with it, and no line can be added.
+- The process can leave some fields editable on a locked record, such as notes, or a status that may only become Closed ([the setting](03-process.md#what-the-lock-covers)).
 - After an approved request is **cancelled**, the record stays as the approval left it: locked if that option is on, open if it is off.
 
 ## Submitting again

@@ -123,5 +123,6 @@ What happens:
 - **If approved:** the amendment is applied, and the revision number field (if the process has one) becomes 1, then 2, and so on.
 - **If rejected or withdrawn:** the record and its lines **go back to the approved version** by themselves: added lines are deleted, removed ones come back, changed ones get their values back. The status returns to **Approved**.
 - **If you change your mind before submitting:** click **Discard amendment** on the approved request's page. The record goes back to the approved version. (If the amendment request was returned to you, you can discard the amendment from its page.)
+- **What cannot change:** if the process lists **Fields that cannot change in an amendment** (such as the supplier), changing one is refused. If the record has lines, a line of the approved version cannot be deleted, only changed; lines you added in the amendment can be deleted.
 - **During an amendment:** the record cannot be deleted, and the approved request cannot be cancelled, until the amendment is approved or set back.
 - The approved request's timeline lists every amendment, and its page has an **Amendments** table with each revision, its status and reason.

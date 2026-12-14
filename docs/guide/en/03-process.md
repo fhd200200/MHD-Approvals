@@ -98,13 +98,13 @@ While a request is in review, and after approval with **Keep the record locked a
 
 - **Lines locked with the record** (optional, whole record processes only): a one-to-many field of the record, such as a purchase order's lines. Its lines are locked with the record: none can be changed or deleted, and no line can be added to the record. The same lines are saved and set back with the record in an amendment.
 - **Fields of the record that stay editable while locked**: for example notes, a delivery date, or a status. Leave **Any value** to allow any value, or choose the only values it may take, such as Closed and Cancelled for a status.
-- **Fields of the lines (or items) that stay editable while locked**: for example the quantity received of a purchase order's lines.
+- **Fields of the lines that stay editable while locked** (**Fields of the items…** in a line items process): for example the quantity received of a purchase order's lines. Use **Add field** to add one.
 - Creating and deleting stay refused, even with editable fields. A save that changes nothing, and values NocoBase computes (formulas, dates of change), never count as a change.
-- **Lock records approved before:** the button appears once the process is saved with **Keep the record locked after approval**. It locks the records whose latest request of the process is approved or cancelled, with their lines, as an approval would lock them now. Records under amendment, and records locked by another request, are left as they are. Use it after turning the lock on, or after adding the lines.
+- **Lock records approved before:** the button appears once the process is saved with **Keep the record locked after approval**. It locks the records whose latest request of the process is approved, partially approved or cancelled, with their lines, as an approval would lock them now. Records under amendment, and records locked by another request, are left as they are. Use it after turning the lock on, or after adding the lines.
 
 ### Fields set by the result
 
-Sets a field of the record when its request is **approved** (also an approved amendment) or when the approval is **cancelled**, for example the order's status becomes Approved, then Cancelled. It replaces a workflow that does the same. The value is written with the decision, like the approval status field: it passes the lock, does not change "Last updated at", and workflows on "after record updated" **do run**. Up to four fields.
+Sets a field of the record when its request is **approved** (also an approved amendment) or when the approval is **cancelled**, for example the order's status becomes Approved, then Cancelled. Add a row with **Add field**, choose **When approved** or **When cancelled**, the field, and its value. It replaces a workflow that does the same. The value is written with the decision, like the approval status field: it passes the lock, does not change "Last updated at", and workflows on "after record updated" **do run**. Up to four fields.
 
 ### Approval status field
 

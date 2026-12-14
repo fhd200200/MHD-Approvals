@@ -39,6 +39,10 @@ A process never approves a record automatically without reviewers.
 
 The record has a request that is **In review**, or it was approved and the process is set to **Keep the record locked after approval**. To edit it while it is in review, **Withdraw** the request (if you are its submitter) or ask the reviewer to **Return for changes**.
 
+### I cannot change a field or delete a line while amending
+
+During an amendment, the fields listed in **Fields that cannot change in an amendment** stay as approved, and a line of the approved version can be changed but not deleted. The message names the field. Ask the administrator if the setting should be different ([the setting](03-process.md#amending-approved-records)).
+
 ### I edited the approval matrix, but the old request still goes to the old people
 
 This is by design. The reviewers and their order are saved on the request **at submission**. The change affects new requests only.

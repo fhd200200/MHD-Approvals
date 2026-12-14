@@ -59,4 +59,4 @@ The request is recorded in the submitter's name, and the timeline shows **"Submi
 - **Seeing all requests (the All tab):** for roles that have `pm.mhd-approvals.listAll`.
 - **Amending approved records:** for roles that have `pm.mhd-approvals.amend`, in processes with "Allow amending approved records", and for a user allowed to submit with the process. Whoever can see the approved request can see its amendments and their reasons.
 - **Cancelling approved requests:** for roles that have `pm.mhd-approvals.cancel`. It applies to every process, and only the administrator has it automatically. Whoever has it can open any request on a record they are allowed to see, to cancel it.
-- **Locking:** while the request is in review, **nobody** can edit the record or its items, not even the administrator, and not through the API either.
+- **Locking:** while the request is in review, **nobody** can edit the record or its items, not even the administrator, and not through the API either. The only exceptions are the fields the process leaves editable while locked ([the setting](03-process.md#what-the-lock-covers)).

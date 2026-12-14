@@ -61,6 +61,7 @@ From the block settings (in the UI editor) you can control:
 When you click any request in the list or in the notification, the request page opens. It has two forms:
 
 - **The built-in page** (the default): the status, the buttons, the submitted values, the items with their status, and the timeline. It shows the **values at the time of submission**.
+  - The submitted values leave out the fields the plugin writes itself: the approval status field and the revision number field. They are not part of the document, so they are not shown, for older requests too.
 - **A designed page:** turn on **Design the request page** in the process. Then open any request of this process and turn on the UI editor.
   - The button **Create the default page** appears. It adds the approval actions, the record's details, the items, and the timeline.
   - Change it like any other page. There is one design for each process, and it shows to everyone who can open the request.

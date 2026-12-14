@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.0.0-beta.13] - 2026-12-14
+
 ### Fixed
 
 - "Fill existing records" (`backfillStatus`) failed with "Invalid SQL column or table reference" on apps whose database uses snake_case columns (`DB_UNDERSCORED`): it grouped requests by the attribute name instead of the column. CI now also runs the integration tests on such a database.

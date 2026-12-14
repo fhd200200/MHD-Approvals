@@ -334,13 +334,14 @@ test("a returned order is resubmitted by its requester, in Arabic", async ({
   request,
 }) => {
   const requesterToken = await signIn(request, USERS.requester.username, PASSWORD);
-  const processes = await call<Array<{ id: number }>>(
+  const processes = await call<Array<{ id: number; collectionName: string }>>(
     request,
     adminToken,
     "mhdApprovals:listProcesses",
   );
+  // Other spec files make processes too: this test's is the one on "orders".
   const submitted = await call<{ id: number }>(request, requesterToken, "mhdApprovals:submit", {
-    processId: processes[0]?.id,
+    processId: processes.find((p) => p.collectionName === "orders")?.id,
     sourceKey: orderIds["PO-200"],
   });
 
